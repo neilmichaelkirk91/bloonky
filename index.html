@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLOONKY</title>
+<link rel="stylesheet" href="blinky.css">
+</head>
+<body>
+<canvas id="screen"></canvas>
+<textarea id="ink" aria-label="Your writing" wrap="off" spellcheck="false"
+          autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+
+<div id="bar" role="toolbar" aria-label="Screen controls">
+  <button id="new" title="Start a blank page">New page</button>
+  <button id="download" title="Save your writing as a text file">Download</button>
+  <label>Theme <select id="theme"></select></label>
+  <label>Font <select id="font"></select></label>
+  <span class="group">
+    <button id="smaller" aria-label="Smaller text">A&minus;</button>
+    <button id="larger" aria-label="Larger text">A+</button>
+  </span>
+  <button id="align" aria-pressed="true">Center</button>
+  <button id="typewriter" aria-pressed="true" title="Keep the line you're writing mid-screen">Typewriter</button>
+  <button id="motion" aria-pressed="true" title="Flicker, jitter and the moving scan beam">Motion</button>
+  <button id="frame" aria-pressed="false" title="Show the monitor around the screen">Frame</button>
+  <button id="degauss">Degauss</button>
+  <button id="full">Full screen</button>
+  <span id="status" class="note">Saves as you type</span>
+</div>
+
+<p id="sorry" hidden>BLOONKY needs WebGL2 to draw its screen, and this browser doesn't have it switched on.
+Try an up-to-date version of Safari, Chrome, Edge or Firefox.</p>
+
+<script src="shaders.js"></script>
+<script src="blinky.js"></script>
+</body>
+</html>
