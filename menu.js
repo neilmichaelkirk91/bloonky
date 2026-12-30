@@ -7,12 +7,13 @@
 // screen, and type takes letters for a name (null for Backspace).
 
 class Menu {
-  /** screens: name → () => { title, back, rows, start, aside }, where start is the row
-      to begin on and aside says whether to keep clear of the writing
+  /** screens: name → () => { title, back, rows, start, aside }, where title is the
+      way here ('VIBE > LOOK'), start is the row to begin on, aside says whether to keep
+      clear of the writing. keep: the ones to hold the place in even after closing
       changed(): something needs redrawing. closed(): hand the keyboard back.
       say(text): for screen readers. */
-  constructor(screens, { changed, closed, say }) {
-    this.screens = screens;
+  constructor(screens, { keep, changed, closed, say }) {
+    this.screens = screens; this.keep = keep;
     this.changed = changed; this.closed = closed; this.say = say;
     this.name = null;
     this.at = 0; this.top = 0;
@@ -39,7 +40,9 @@ class Menu {
   }
   close() {
     if (!this.open) return;
-    this.name = null; this.remembered = {}; this.box = this.anchor = null; this.typed = '';
+    this.remembered[this.name] = this.at;
+    for (const name in this.remembered) if (!this.keep.includes(name)) delete this.remembered[name];
+    this.name = null; this.box = this.anchor = null; this.typed = '';
     this.changed(); this.closed();
   }
   back() {
@@ -58,7 +61,7 @@ class Menu {
   }
   speak(title) {
     const { title: name, rows } = this.screen, row = rows[this.at];
-    if (row) this.say([title && name, row.label, row.value && row.value(), row.level && `${Math.round(row.level() * 100)}`, row.help].filter(Boolean).join('. '));
+    if (row) this.say([title && name.split(' > ').pop(), row.label, row.value && row.value(), row.level && `${Math.round(row.level() * 100)}`, row.help].filter(Boolean).join('. '));
   }
 
   /** Left and right: change a setting, or step in and out of screens. */
@@ -206,8 +209,8 @@ class Menu {
     return below ? { x: view.x, y: view.y + gap, width: view.width, height: under } : null;
   }
 
-  /** Call place() first. */
-  draw(c, colors, cssFor, touch) {
+  /** Call place() first. `noEsc`: when Esc is taken, the shortcut that closes the menu instead. */
+  draw(c, colors, cssFor, touch, noEsc) {
     const { title, back, rows } = this.screen;
     const { x, y, w, h, rowH, count, valueW, trackW, size, cell, pad, head, foot, right } = this.box;
     c.save();
@@ -228,10 +231,15 @@ class Menu {
     };
     const middle = y + (head - size * 0.5) / 2;
     c.textAlign = 'right';
-    const way = touch ? (back ? '< BACK' : 'CLOSE') : (back ? 'ESC: BACK' : 'ESC: CLOSE');
+    const way = touch ? (back ? '< BACK' : 'CLOSE') : noEsc ? (back && !rows.some(row => row.type) ? `${/^CMD/.test(noEsc) ? 'DELETE' : 'BACKSPACE'}: BACK` : `${noEsc}: CLOSE`) : (back ? 'ESC: BACK' : 'ESC: CLOSE');
     c.globalAlpha = 0.6; c.fillText(way, right, middle); c.globalAlpha = 1;
     c.textAlign = 'left';
-    c.fillText(fit(title, w - pad * 2 - c.measureText(way).width - cell), x + pad, middle);
+    // The way here, dimmed, then where this is. Too long, and it loses the beginning.
+    const room = w - pad * 2 - c.measureText(way).width - cell, steps = title.split(' > ');
+    while (steps.length > 1 && c.measureText(steps.join(' > ')).width > room) steps.shift();
+    const here = steps.pop(), path = steps.map(step => step + ' > ').join('');
+    c.globalAlpha = 0.6; c.fillText(path, x + pad, middle); c.globalAlpha = 1;
+    c.fillText(fit(here, room - c.measureText(path).width), x + pad + c.measureText(path).width, middle);
 
     for (let i = 0; i < count; i++) {
       const row = rows[this.top + i], top = this.box.rowsY + i * rowH, mid = top + rowH / 2;

@@ -1,9 +1,9 @@
-// Writing sessions: a timer or a goal, with or without Break Through's danger.
+// Writing sessions: a timer or a goal, with or without No Stopping's danger.
 //
 // Only rules and arithmetic live here. It never touches the page, the screen or
 // storage, and it is told the time (in seconds) rather than looking it up.
 
-const WARMUP = 90;          // Break Through eases in: the pause allowed starts doubled
+const WARMUP = 90;          // No Stopping eases in: the pause allowed starts doubled
 const LAST_CHANCE = 3;      // seconds of "Still there?" before the page is lost
 const FINISH_PAUSE = 1.2;   // finish between words, or after a pause, never mid-word
 const ASLEEP = 10;          // a gap this long means the computer slept, not the writer

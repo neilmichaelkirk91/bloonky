@@ -61,12 +61,15 @@ uniform float u_glass;
 uniform vec4 u_menuRect;
 uniform float u_menuWarm;
 uniform float u_freshHeight;
+uniform float u_tape;
+uniform float u_tapeTime;
+uniform vec2 u_writing;
 
 float sq(float x) { return x * x; }
 
 // Cheap deterministic hash, [0,1).
 float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
+    p = fract(mod(p, 1024.0) * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
 }
@@ -115,6 +118,15 @@ float dust(vec2 p) {
         sum += (1.0 - smoothstep(0.25, 0.9, abs(q.y))) * (1.0 - smoothstep(reach * 0.6, reach, abs(q.x))) * 0.55;
     }
     return sum;
+}
+
+// How worn the tape is at a spot.
+float wearAt(vec2 at) {
+    float near = exp(-sq((at.y - u_writing.x) / max(u_writing.y * 1.2, 0.001)));
+    vec2 mid = u_menuRect.xy + u_menuRect.zw * 0.5;
+    vec2 beyond = abs(at - mid) - u_menuRect.zw * 0.5;
+    if (u_menuRect.z > 0.0 && max(beyond.x, beyond.y) < 0.0) near = 1.0;
+    return u_tape * (1.0 - 0.6 * near);
 }
 
 float tvGlow = 0.0;
@@ -267,6 +279,21 @@ vec4 shade() {
         cuv.x += syncWave * u_horizontalSync * 0.0055;
     }
 
+    float wear = 0.0, torn = 0.0, tapeLine = 0.0, tapeTick = 0.0;
+    if (u_tape > 0.0) {
+        float down = u_bezel > 0.5 ? cuv.y : uv.y, across = u_pixelScale / u_resolution.x;   // one point, sideways
+        wear = wearAt(cuv);
+        tapeLine = floor(cuv.y * u_resolution.y / u_pixelScale / 2.0);
+        tapeTick = floor(u_tapeTime * 12.0);
+        torn = smoothstep(0.972, 0.986, down) * sqrt(u_tape);
+        float rough = hash11(tapeLine * 0.371 + tapeTick * 0.713) - 0.5;
+        float lean = softNoise(vec2(cuv.y * 26.0, u_tapeTime * 0.8)) - 0.5;
+        float push = (rough * 1.5 + lean * 4.0) * wear
+                   + torn * (18.0 + 60.0 * max(down - 0.972, 0.0) / 0.028 + 26.0 * rough);
+        cuv.x += push * across;
+        cuvStable.x += push * across;
+    }
+
     // 3) Chromatic aberration: radial RGB split, stronger at edges.
     vec2 fromCenter = cuv - 0.5;
     float radial = length(fromCenter);
@@ -377,6 +404,24 @@ vec4 shade() {
     vec3 room = max(textureLod(glowRoom, cuv, 0.0).rgb - backLight, 0.0) * glass;
     room /= 1.0 + max(room.r, max(room.g, room.b)) * 22.0;   // a full page mustn't fog its own words
     vec3 middle = max(textureLod(glowRoom, vec2(0.5), 0.0).rgb - backLight, 0.0);
+    if (wear > 0.0) {   // tape holds color far less sharply than brightness, and always a little late
+        float pt = u_pixelScale / u_resolution.x, late = 0.0, early = 0.0, total = 0.0;
+        vec3 soft = vec3(0.0);
+        for (int i = 1; i <= 7; i++) {
+            float step_ = float(i), weight = 1.0 - step_ / 8.0;
+            vec3 behind = abs(textureLod(tex, cuv - vec2(step_ * (0.7 + 1.5 * wear) * pt, 0.0), 0.0).rgb - u_backgroundColor.rgb);
+            vec3 ahead = abs(textureLod(tex, cuv + vec2(step_ * (0.3 + 0.5 * wear) * pt, 0.0), 0.0).rgb - u_backgroundColor.rgb);
+            late += max(behind.r, max(behind.g, behind.b)) * weight;
+            early += max(ahead.r, max(ahead.g, ahead.b)) * weight;
+            total += weight;
+        }
+        soft = (textureLod(tex, cuv - vec2(0.9 * pt, 0.0), 0.0).rgb + textureLod(tex, cuv + vec2(0.9 * pt, 0.0), 0.0).rgb) * 0.5;
+        base = mix(base, soft, 0.55 * wear);
+        vec3 smear = mix(u_textColor.rgb, vec3(1.0, 0.16, 0.34), 0.60) * late + mix(u_textColor.rgb, vec3(0.10, 0.65, 1.0), 0.60) * early * 0.6;
+        smear *= wear * menuOn / total;
+        base += smear * 2.4 * (1.0 - light) - (vec3(late + early * 0.6) / total * wear * menuOn - smear) * 0.5 * light;
+        base = max(base, 0.0);
+    }
     float lit = min(1.0, sqrt(max(middle.r, max(middle.g, middle.b))) * 5.0);
 
     vec3 color = base * focusDim
@@ -408,6 +453,16 @@ vec4 shade() {
     //    color. Heavy backlight makes the whole screen feel tinted; we want
     //    the glow to read as coming from the text, not from the panel.
     color += u_textColor.rgb * u_backlightAmount * 0.06;
+    if (u_tape > 0.0) {
+        vec3 snow = mix(u_textColor.rgb, vec3(1.0), 0.45) * mix(1.0, -0.6, light);
+        float grit = hash21(vec2(floor(here.x / 5.0), tapeLine) + tapeTick * 0.37);
+        color += snow * (grit - 0.5) * 0.07 * wear;
+        color += snow * smoothstep(0.62, 1.0, grit) * torn * 0.42;
+        // Dropouts: a fleck of missing tape, bright at one end and trailing off.
+        vec2 fleck = vec2(floor(here.x / 90.0), floor(here.y / 3.0));
+        if (u_tapeTime > 0.0 && hash21(fleck + tapeTick * 1.31) > 1.0 - 0.0004 * sq(u_tape))
+            color += snow * pow(1.0 - fract(here.x / 90.0), 3.0) * 0.8;
+    }
     if (glass > 0.0) {   // old phosphor never glows evenly
         vec2 wide = here / 340.0;
         float patchy = softNoise(wide) * 0.65 + softNoise(wide * 2.3 + 4.0) * 0.35;
