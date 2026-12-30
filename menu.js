@@ -7,9 +7,10 @@
 // screen, and type takes letters for a name (null for Backspace).
 
 class Menu {
-  /** screens: name → () => { title, back, rows, start, aside }, where title is the
+  /** screens: name → () => { title, back, rows, start, aside, crown }, where title is the
       way here ('VIBE > LOOK'), start is the row to begin on, aside says whether to keep
-      clear of the writing. keep: the ones to hold the place in even after closing
+      clear of the writing, and crown is a hidden setting where the title is, found by
+      going up past the top row. keep: the ones to hold the place in even after closing
       changed(): something needs redrawing. closed(): hand the keyboard back.
       say(text): for screen readers. */
   constructor(screens, { keep, changed, closed, say }) {
@@ -50,17 +51,20 @@ class Menu {
     if (back) this.show(back); else this.close();
   }
 
+  /** The chosen row. -1 is the crown. */
+  row(at = this.at) { const { rows, crown } = this.screen; return at < 0 ? crown : rows[at]; }
   usable(row) { return !!row && !row.note && !row.off; }
   move(step) {
-    const { rows } = this.screen;
+    const { rows, crown } = this.screen, first = rows.findIndex(r => this.usable(r));
     this.typed = '';
-    let to = this.at;
-    do to = (to + step + rows.length) % rows.length; while (!this.usable(rows[to]) && to !== this.at);
+    let to = Math.max(this.at, step < 0 ? 0 : -1);
+    if (crown && step < 0 && this.at === first) to = -1;
+    else do to = (to + step + rows.length) % rows.length; while (!this.usable(rows[to]) && to !== this.at);
     this.at = to;
     this.speak(); this.changed();
   }
   speak(title) {
-    const { title: name, rows } = this.screen, row = rows[this.at];
+    const { title: name } = this.screen, row = this.row();
     if (row) this.say([title && name.split(' > ').pop(), row.label, row.value && row.value(), row.level && `${Math.round(row.level() * 100)}`, row.help].filter(Boolean).join('. '));
   }
 
@@ -88,14 +92,14 @@ class Menu {
     if (!this.open) return;
     const { rows } = this.screen;   // rows can come and go when something changes
     this.at = Math.min(this.at, rows.length - 1);
-    if (!this.usable(rows[this.at])) this.at = Math.max(0, rows.findIndex(r => this.usable(r)));
+    if (!this.usable(this.row())) this.at = Math.max(0, rows.findIndex(r => this.usable(r)));
     this.speak();
   }
 
   /** Returns true if the key was used. */
   key(e) {
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
-    const row = this.screen.rows[this.at];
+    const row = this.row();
     if (row && row.type && (e.key.length === 1 || e.key === 'Backspace')) {
       row.type(e.key.length === 1 ? e.key : null);
       this.after();
@@ -140,7 +144,11 @@ class Menu {
   /** Returns true if this started dragging a slider. */
   down(x, y) {
     if (!this.inside(x, y)) { this.close(); return false; }
-    if (y < this.box.rowsY) { this.back(); return false; }
+    if (y < this.box.rowsY) {
+      const { crown } = this.screen;
+      if (crown && x < this.box.x + this.box.w * 0.55) { this.at = -1; this.nudge(crown, 1); } else this.back();
+      return false;
+    }
     const n = this.rowAt(x, y), row = this.screen.rows[n];
     if (n < 0 || !this.usable(row)) return false;
     this.at = n; this.typed = '';
@@ -211,7 +219,7 @@ class Menu {
 
   /** Call place() first. `noEsc`: when Esc is taken, the shortcut that closes the menu instead. */
   draw(c, colors, cssFor, touch, noEsc) {
-    const { title, back, rows } = this.screen;
+    const { title, back, rows, crown } = this.screen;
     const { x, y, w, h, rowH, count, valueW, trackW, size, cell, pad, head, foot, right } = this.box;
     c.save();
 
@@ -237,7 +245,13 @@ class Menu {
     // The way here, dimmed, then where this is. Too long, and it loses the beginning.
     const room = w - pad * 2 - c.measureText(way).width - cell, steps = title.split(' > ');
     while (steps.length > 1 && c.measureText(steps.join(' > ')).width > room) steps.shift();
-    const here = steps.pop(), path = steps.map(step => step + ' > ').join('');
+    const crowned = crown && this.at < 0;
+    if (crowned) {
+      const top = y + size * 0.3, tall = head - size * 1.1;
+      c.globalAlpha = 0.14; c.fillRect(x + pad * 0.5, top, w - pad, tall); c.globalAlpha = 1;
+      c.fillRect(x + pad * 0.5, top, line * 2, tall);
+    }
+    const name = steps.pop(), here = crowned ? `< ${crown.value()} >` : name, path = steps.map(step => step + ' > ').join('');
     c.globalAlpha = 0.6; c.fillText(path, x + pad, middle); c.globalAlpha = 1;
     c.fillText(fit(here, room - c.measureText(path).width), x + pad + c.measureText(path).width, middle);
 
@@ -286,7 +300,7 @@ class Menu {
     if (this.top > 0) arrow(this.box.rowsY - size * 0.22, true);
     if (this.top + count < rows.length) arrow(y + h - foot + size * 0.22, false);
 
-    const row = rows[this.at], help = (row && row.help) || '';
+    const row = this.row(), help = (row && row.help) || '';
     c.globalAlpha = 0.75;
     const lines = [''];
     for (const word of help.split(' ')) {

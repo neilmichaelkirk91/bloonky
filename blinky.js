@@ -15,7 +15,7 @@
 
 // ---- Looks -------------------------------------------------------------------
 
-// Same numbers as Sources/Theme.swift.
+// Same numbers as Sources/Theme.swift, except where they've been retuned since.
 const THEMES = [
   { name: 'Blue Phosphor', text: '#4488FF', back: '#000510',
     curvature: 0.20, scanlineIntensity: 0.50, scanlineWidth: 1.00, glowAmount: 0.55,
@@ -29,10 +29,10 @@ const THEMES = [
     backlightAmount: 0.2, chromaticAberration: 0.842, noiseAmount: 0.75, halation: 0.4,
     glowingLine: 0.071, horizontalSync: 0.137, glass: 0.6, tape: 0.55, degrade: 0.35 },
   { name: 'Nostromo', text: '#2fff91', back: '#000000',
-    curvature: 0.18, scanlineIntensity: 0.45, scanlineWidth: 1.00, glowAmount: 0.48,
+    curvature: 0.18, scanlineIntensity: 0.45, scanlineWidth: 1.00, glowAmount: 0.40,
     flickerIntensity: 0.28, rgbMaskIntensity: 0.00, burnInAmount: 0.18, jitterAmount: 0.10,
-    backlightAmount: 0.00, chromaticAberration: 0.00, noiseAmount: 0.30, halation: 0.45,
-    glowingLine: 0.22, horizontalSync: 0.15 },
+    backlightAmount: 0.00, chromaticAberration: 0.00, noiseAmount: 0.30, halation: 0.35,
+    glowingLine: 0.22, horizontalSync: 0.15, glass: 0.3 },
   { name: 'Burnt Amber', text: '#FF7700', back: '#0a0300',
     curvature: 0.25, scanlineIntensity: 0.50, scanlineWidth: 1.20, glowAmount: 0.50,
     flickerIntensity: 0.34, rgbMaskIntensity: 0.18, burnInAmount: 0.55, jitterAmount: 0.20,
@@ -79,7 +79,20 @@ const THEMES = [
     flickerIntensity: 0.04, rgbMaskIntensity: 0.00, burnInAmount: 0.10, jitterAmount: 0.00,
     backlightAmount: 0.10, chromaticAberration: 0.00, noiseAmount: 0.12, halation: 0.14,
     glowingLine: 0.00, horizontalSync: 0.00 },
+  // Two looks made from Manuscript, kept as they were saved.
+  { name: 'FEZ', from: 'Manuscript', text: '#211511', back: '#ede1cf', cursor: '#a4462d', font: 'Garamond', size: 26, centered: true, motion: true,
+    curvature: 0.10, scanlineIntensity: 0.40, scanlineWidth: 1.00, glowAmount: 0.50,
+    flickerIntensity: 0.05, rgbMaskIntensity: 0.00, burnInAmount: 0.08, jitterAmount: 0.10,
+    backlightAmount: 0.20, chromaticAberration: 0.00, noiseAmount: 0.25, halation: 0.45,
+    glowingLine: 0.00, horizontalSync: 0.00, glass: 0, tape: 0.25, help: 'Bone paper under heavy scanlines, on a soft tape.' },
+  { name: 'LIGHTHOUSE', from: 'Manuscript', text: '#ffffff', back: '#0d0c0c', cursor: '#8d8d8d', font: 'Garamond', size: 26, centered: true, motion: true,
+    curvature: 0.10, scanlineIntensity: 0.10, scanlineWidth: 1.00, glowAmount: 0.25,
+    flickerIntensity: 0.05, rgbMaskIntensity: 0.00, burnInAmount: 0.07, jitterAmount: 0.05,
+    backlightAmount: 0.05, chromaticAberration: 0.00, noiseAmount: 0.20, halation: 0.25,
+    glowingLine: 0.00, horizontalSync: 0.00, glass: 0, tape: 0, help: 'White on black, with a little light around it.' },
 ];
+// The three behind the menu's title.
+const FAVORITES = ['FEZ', 'Nostromo', 'LIGHTHOUSE'];
 
 // How much the glass itself shows. 0.5 is the strength it was designed at.
 for (const theme of THEMES) {
@@ -160,7 +173,7 @@ const settings = {
   scheme: '', night: true,   // Manuscript's colors: '' is its own, or one of SCHEMES by day or night
   lastOf: {},   // the theme to go back to when switching between CRT and Manuscript
   tweaks: {},   // theme name → the sliders that have been moved, and colorKey() → the colors
-  plan: { danger: false, goal: 'time', time: 15, words: 500, characters: 2000, countUp: false, grace: 5 },
+  plan: { danger: false, goal: 'time', time: 15, words: 500, characters: 2000, countUp: false, grace: 5, paste: false },
 };
 
 // How much bigger the tube is than the window. With the monitor frame off, the
@@ -721,7 +734,7 @@ function sessionTick() {
   if (state === was) return;
   if (state === 'done') review = finishSession('done');   // shown at the next pause, so it never lands mid-sentence
   if (state === 'lost') loseSession();
-  if (review && ['current', 'risk'].includes(menu.name)) menu.show('done');
+  if (review && menu.name === 'current') menu.show('done');
 }
 setInterval(sessionTick, 500);
 
@@ -868,7 +881,7 @@ function statusLine(now) {
     warning, notice: notice && notice.text,
     menu: touch ? 'MENU' : `${escWorks() ? 'ESC' : slashKey}: MENU`,
     count: count || (started ? `${words} ${words === 1 ? 'WORD' : 'WORDS'}` : ''),
-    saved: saveFailed ? 'NOT SAVED! USE DOWNLOAD' : atRisk() ? 'NOT SAVED YET' : !started ? 'SAVES AS YOU TYPE' : unsaved ? '' : 'SAVED',
+    saved: saveFailed ? 'NOT SAVED! USE DOWNLOAD' : atRisk() ? 'NOT SAVED YET' : !started ? 'SAVES IN THIS BROWSER' : unsaved ? '' : 'SAVED',
   };
 }
 
@@ -1014,9 +1027,12 @@ function loadPresets() {
     return { ...look, from: RENAMED[p.from] || p.from, mine: true };
   });
 }
-const everyTheme = () => [...THEMES, ...presets];
+// Someone's own look wins over a built-in one with the same name.
+const everyTheme = () => [...THEMES.filter(t => !isMine(t.name)), ...presets];
 /** Manuscript, or a look saved from it. Everything else is a CRT. */
 const isBook = theme => theme.name === 'Manuscript' || theme.from === 'Manuscript';
+/** A finished look made from Manuscript, with its own colors rather than a scheme. */
+const standsAlone = theme => isBook(theme) && theme.name !== 'Manuscript';
 const isMine = name => presets.some(p => p.name === name);
 
 // Some themes bring their own font, size, centering, margins or motion. These are what to go back to.
@@ -1045,15 +1061,15 @@ function switchType() {
 const ORIGINAL = { name: 'ORIGINAL', help: 'Cream on dark brown.' };
 /** Everything the Scheme setting steps through: Manuscript's own colors, Break
     Through's, and any looks saved from Manuscript. */
-const schemes = () => [ORIGINAL, ...SCHEMES, ...presets.filter(isBook)];
+const schemes = () => [ORIGINAL, ...SCHEMES, ...everyTheme().filter(standsAlone)];
 const schemeNow = () => {
   const { theme, scheme } = settings;
-  return schemes().find(s => theme.mine ? s.mine && s.name === theme.name : s.name === (scheme || 'ORIGINAL')) || ORIGINAL;
+  return schemes().find(s => standsAlone(theme) ? s.from && s.name === theme.name : s.name === (scheme || 'ORIGINAL')) || ORIGINAL;
 };
 function pickScheme(to) {
-  if (to.mine) { wear(to.name); return; }
+  if (to.from) { wear(to.name); return; }
   settings.scheme = to.day ? to.name : '';
-  if (settings.theme.mine) { wear('Manuscript'); return; }
+  if (standsAlone(settings.theme)) { wear('Manuscript'); return; }
   settings.theme = themed('Manuscript');   // the font and size stay as they are
   restyle();
 }
@@ -1062,7 +1078,7 @@ function pickScheme(to) {
 function savePreset(name) {
   const { degrade, mine, from, ...look } = settings.theme, old = look.name;
   rememberUsual();
-  const made = { ...look, name, from: mine ? from : old, font: settings.font.name, size: settings.size, centered: settings.centered, margin: settings.margin, motion: settings.motion };
+  const made = { ...look, name, from: from || old, font: settings.font.name, size: settings.size, centered: settings.centered, margin: settings.margin, motion: settings.motion };
   loadPresets();
   const at = presets.findIndex(p => p.name === name), list = [...presets];
   if (at < 0) list.push(made); else list[at] = made;
@@ -1172,11 +1188,19 @@ function restore() {
     if (typeof look[key] === 'boolean') settings[key] = look[key];
   if (Number.isFinite(look.margin)) settings.margin = clamp(look.margin, 0, 30);
   if (Number.isFinite(look.volume)) settings.volume = clamp(look.volume, 0, 1);
-  for (const key of ['danger', 'countUp']) if (typeof plan[key] === 'boolean') settings.plan[key] = plan[key];
+  for (const key of ['danger', 'countUp', 'paste']) if (typeof plan[key] === 'boolean') settings.plan[key] = plan[key];
   for (const key of ['time', 'words', 'characters']) if (plan[key] >= 1) settings.plan[key] = Math.min(999999, Math.floor(plan[key]));
   if (['time', 'words', 'characters', 'none'].includes(plan.goal)) settings.plan.goal = plan.goal;
   if (GRACES.includes(plan.grace)) settings.plan.grace = plan.grace;
   showPage(stored(PAGE_KEY));
+  // First time here: open on Ishimura. Saved right away, so it's still on next time.
+  if (!stored(LOOK_KEY) && !stored(PAGE_KEY)) {
+    rememberUsual();
+    const theme = settings.theme = themed('Ishimura');
+    settings.font = FONTS.find(f => f.name === theme.font); settings.size = theme.size;
+    settings.motion = !!theme.motion;
+    saveLook();
+  }
 }
 
 // Another tab saved: follow it, so the two never overwrite each other. During
@@ -1306,14 +1330,26 @@ function loseSession() {
   $('menu').focus({ preventScroll: true });
 }
 
+function saveFile(name, text) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  link.download = `${name}.txt`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
 function download() {
   const firstLine = (ink.value.match(/\S.*/) || [''])[0];
   const name = firstLine.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').slice(0, 40).replace(/^[.\s]+|[.\s]+$/g, '');
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([ink.value], { type: 'text/plain;charset=utf-8' }));
-  link.download = `${name || 'BLOONKY'}.txt`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  saveFile(name || 'BLOONKY', ink.value);
+}
+/** Every page with words on it, this one first, even any that couldn't be saved. */
+const allPages = () => [...(started ? [thisPage()] : []), ...toShelve, ...shelf()].filter(p => p.text.trim());
+/** Every page in one file, for safekeeping. */
+function downloadAll() {
+  const pages = allPages(), now = new Date(), two = n => String(n).padStart(2, '0');
+  const day = when => new Date(when).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  saveFile(`BLOONKY ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
+    [`Everything in BLOONKY, ${day(now)}`, ...pages.map((p, i) => `======== PAGE ${i + 1} OF ${pages.length}${p.when ? `, ${day(p.when)}` : ''} ========\n\n${p.text}`)].join('\n\n\n') + '\n');
 }
 /** Puts the page on the clipboard. Returns whether it worked. */
 async function copyPage() {
@@ -1339,9 +1375,9 @@ window.addEventListener('keydown', e => {
 
 // ---- Typing ----
 
-// No Stopping is for new words only.
+// Sessions are for new words only, unless Allow Paste is on. Copying always works.
 ink.addEventListener('beforeinput', e => {
-  if (atRisk() && /^insertFrom(Paste|Drop|Yank)/.test(e.inputType)) { e.preventDefault(); announce('NO PASTING IN THIS MODE', 3); }
+  if (session && !settings.plan.paste && /^insertFrom(Paste|Drop|Yank)/.test(e.inputType)) { e.preventDefault(); announce('NO PASTING DURING A SESSION', 3); }
 });
 let composing = false;   // part-way through an accent or a Japanese word, say
 ink.addEventListener('compositionstart', () => { composing = true; });
@@ -1515,6 +1551,7 @@ const onOff = (label, key, help, after = () => {}) => {
   const flip = () => { settings[key] = !settings[key]; after(); saveLook(); };
   return { label, help, value: () => settings[key] ? 'ON' : 'OFF', nudge: flip };
 };
+const SPACE = { label: '', note: true };   // an empty row, to set parts of a menu apart
 const go = (label, to, help) => ({ label, help, value: () => '>', opens: true, press: () => menu.show(to) });
 
 let statsFrom = 'main';   // the stats can be opened from a few places
@@ -1538,10 +1575,21 @@ function pickFont(font, size = font.size) {
 /** The running session in two parts, such as ['04:53 LEFT', '15 WORDS']. */
 const progress = () => session ? session.readout(clock()).split('  ') : ['', ''];
 
+/** Hidden behind the title: three favorite looks, one press apart. */
+const favorites = {
+  label: 'FAVORITES', help: 'You found it. Left and right for three favorite looks.',
+  value: () => FAVORITES.includes(settings.theme.name) ? settings.theme.name.toUpperCase() : 'BLOONKY',
+  nudge: by => {
+    const { theme, lastOf } = settings, at = FAVORITES.indexOf(theme.name);
+    lastOf[isBook(theme) ? 'book' : 'crt'] = theme.name;
+    wear(FAVORITES[at < 0 ? (by > 0 ? 0 : FAVORITES.length - 1) : (at + by + FAVORITES.length) % FAVORITES.length]);
+    menu.anchor = null;   // a different font needs different room
+  },
+};
+
 const menu = new Menu({
-  main: () => ({ title: 'BLOONKY', aside: true, rows: [
-    session ? { label: 'MODE', help: 'See how the session\'s going, or stop.', opens: true, value: () => `${progress()[0]} >`, press: () => menu.show('current') }
-            : go('MODE', 'session', 'A timer, a goal, or No Stopping mode.'),
+  main: () => ({ title: 'BLOONKY', aside: true, crown: favorites, rows: [
+    go('MODE', 'session', 'A timer, a goal, or No Stopping mode.'),
     go('WRITING', 'writing', 'Your pages, your stats, and a copy to keep.'),
     go('VIBE', 'vibe', 'How it looks and sounds.'),
     go('LAYOUT', 'layout', 'Font, size, margins, focus and typewriter.'),
@@ -1553,6 +1601,7 @@ const menu = new Menu({
     go('PAGES', 'pages', 'Start a new page or go back to an old one.'),
     stats(),
     { label: 'DOWNLOAD', help: 'Keep this page as a text file.', off: !started || !ink.value, press: () => { download(); menu.close(); } },
+    { label: 'DOWNLOAD EVERYTHING', value: () => many(allPages().length, 'PAGE'), help: 'All your pages in one file. This browser has the only copy.', off: !allPages().length, press: () => { downloadAll(); menu.close(); } },
   ] }),
 
   vibe: () => ({ title: 'VIBE', back: 'main', rows: [
@@ -1560,12 +1609,16 @@ const menu = new Menu({
     go('SOUND', 'sound', 'Typing sounds and how loud they are.'),
   ] }),
 
-  // No Stopping has its own menu, 'risk'.
-  current: () => ({ title: 'MODE > CURRENT SESSION', back: 'main', rows: [
-    { label: 'PROGRESS', value: () => progress()[0], help: 'The clock keeps going while you\'re in here.' },
-    { label: session && ['words', 'characters'].includes(session.plan.goal) ? 'TIME' : 'WRITTEN', value: () => progress()[1], help: 'So far, in this session.' },
-    { label: 'STOP THE SESSION', help: 'Your writing stays right where it is.', press: stopAndReview },
-  ] }),
+  // The only screen there is while a session is running, in either mode.
+  current: () => {
+    const danger = atRisk(), left = danger && session.warning(clock());
+    return { title: left ? `STILL THERE?  ${left}` : 'CURRENT SESSION', aside: !danger, rows: [
+      { label: 'PROGRESS', value: () => progress()[0], help: 'The clock keeps going while you\'re in here.' },
+      { label: session && ['words', 'characters'].includes(session.plan.goal) ? 'TIME' : 'WRITTEN', value: () => progress()[1], help: 'So far, in this session.' },
+      { label: danger ? 'SAVE AND STOP' : 'STOP THE SESSION', press: stopAndReview,
+        help: danger ? `${touch ? 'Close' : escWorks() ? 'Esc' : slashKey} to keep writing. The clock is still running!` : 'Your writing stays right where it is.' },
+    ] };
+  },
 
   session: () => {
     const p = settings.plan, changed = () => saveLook(), goals = p.danger ? ['time', 'words', 'characters'] : Object.keys(GOALS);
@@ -1586,6 +1639,7 @@ const menu = new Menu({
       ...(p.goal === 'time' ? [{ label: 'CLOCK', value: () => p.countUp ? 'COUNTS UP' : 'COUNTS DOWN', help: 'Time spent, or time left.', nudge: () => { p.countUp = !p.countUp; changed(); } }] : []),
       ...(p.danger ? [{ label: 'PAUSE ALLOWED', value: () => `${p.grace} SECONDS`, help: 'Doubled at first, then tightens over 90 seconds.', nudge: by => { p.grace = cycle(GRACES, p.grace, by); changed(); } }] : []),
       onOff('SHOW THE COUNT', 'readout', 'Off hides the clock and count until you move the mouse.'),
+      { label: 'ALLOW PASTE', value: () => p.paste ? 'ON' : 'OFF', help: 'Off means every word gets typed. Copying always works.', nudge: () => { p.paste = !p.paste; changed(); } },
       { label: 'BEGIN', help: 'The clock starts when you do.', press: beginSession },
     ] };
   },
@@ -1601,7 +1655,7 @@ const menu = new Menu({
       ...others.map(p => ({
         label: (p.text.match(/\S.*/) || ['BLANK'])[0].slice(0, 60),
         value: () => `${new Date(p.when || 0).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase()}`,
-        help: `${countWords(p.text)} words. Open it; this page takes its place here.`,
+        get help() { return `${countWords(p.text)} words. Open it; this page takes its place here.`; },   // counted only when it's asked for
         press: () => { openPage(p.id); menu.close(); },
       })),
     ] };
@@ -1611,7 +1665,7 @@ const menu = new Menu({
     { label: 'TYPE', value: () => isBook(settings.theme) ? 'MANUSCRIPT' : 'CRT', help: isBook(settings.theme) ? 'A quiet page in a book font.' : 'Old monitors, with all the glow.', nudge: switchType },
     ...(isBook(settings.theme) ? [
       { label: 'SCHEME', value: () => schemeNow().name.toUpperCase(), help: schemeNow().mine ? 'One of yours.' : schemeNow().help, nudge: by => pickScheme(cycle(schemes(), schemeNow(), by)) },
-      { label: 'PAGE', value: () => settings.theme.mine ? 'AS SAVED' : !settings.scheme || settings.night ? 'DARK' : 'LIGHT', help: 'Every scheme comes in light and dark.', off: !schemeNow().day,
+      { label: 'PAGE', value: () => standsAlone(settings.theme) ? 'AS SAVED' : !settings.scheme || settings.night ? 'DARK' : 'LIGHT', help: 'Every scheme comes in light and dark.', off: !schemeNow().day,
         nudge: () => { settings.night = !settings.night; settings.theme = themed('Manuscript'); restyle(); } },
     ] : [
       { label: 'THEME', value: () => settings.theme.name.toUpperCase(), help: isMine(settings.theme.name) ? 'One of yours.' : 'Each one is a different old monitor.',
@@ -1646,7 +1700,7 @@ const menu = new Menu({
   ] }),
 
   save: () => {
-    const name = draft.trim(), taken = THEMES.some(t => t.name.toUpperCase() === name), ready = name && !taken;
+    const name = draft.trim(), taken = !isMine(name) && THEMES.some(t => t.name.toUpperCase() === name), ready = name && !taken;
     const help = taken ? 'That\'s a built-in theme. Try another name.' : !name ? 'Give it a name first.' : isMine(name) ? `Replaces your ${name}.` : 'Adds it to your themes.';
     const save = () => {
       if (!ready) return;
@@ -1716,13 +1770,6 @@ const menu = new Menu({
       setLevel: v => { settings.volume = v; if (!sliding) { saveLook(); Sounds.key(); } } },
   ] }),
 
-  risk: () => {
-    const now = clock(), left = session && session.warning(now);
-    return { title: left ? `STILL THERE?  ${left}` : 'THE CLOCK IS RUNNING', aside: false, rows: [
-      { label: 'SAVE AND STOP', help: `${touch ? 'Close' : escWorks() ? 'Esc' : slashKey} to keep writing. The clock is still running!`, press: stopAndReview },
-    ] };
-  },
-
   done: () => {
     const r = review, t = tally(pastSessions());
     r.seen = true;
@@ -1733,12 +1780,14 @@ const menu = new Menu({
       ...(r.speed ? [{ label: 'SPEED', value: () => `${r.speed} A MINUTE`, help: 'Average words a minute, pauses and all.' }] : []),
       { label: 'TODAY', value: () => many(t.today, 'WORD'), help: 'Every session today, added up.' },
       ...(t.streak ? [{ label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row with a goal reached.' }] : []),
+      SPACE, SPACE,
       { label: 'COPY', value: () => told.copy || '', help: 'Puts the whole page on your clipboard.', off: !ink.value,
         press: () => copyPage().then(ok => { told.copy = ok ? 'COPIED' : 'COULDN\'T COPY'; say(told.copy); needsDraw = true; }) },
       { label: 'DOWNLOAD', value: () => told.download || '', help: 'Keeps the whole page as a text file.', off: !ink.value,
         press: () => { download(); told.download = 'CHECK DOWNLOADS'; } },
-      { label: 'GO AGAIN', help: settings.plan.danger ? 'Same session, fresh page. This one stays in Pages.' : 'Same session, carrying on from here.', press: beginSession },
+      { label: 'RESTART', help: settings.plan.danger ? 'The same session on a fresh page. This one stays in Pages.' : 'The same session again. Your writing stays right here.', press: beginSession },
       stats(),
+      SPACE,
       { label: 'MAIN MENU', help: saveFailed ? 'Download your writing first!' : touch ? 'Your writing is saved.' : 'Your writing is saved. To carry on with it, just type.', press: () => menu.show('main') },
     ];
     const first = saveFailed ? 'DOWNLOAD' : 'MAIN MENU';
@@ -1775,7 +1824,7 @@ const menu = new Menu({
 });
 
 function openMenu() {
-  menu.show(atRisk() ? 'risk' : review ? 'done' : 'main');
+  menu.show(session ? 'current' : review ? 'done' : 'main');
   $('menu').focus({ preventScroll: true });   // so stray keys can't reach the page
 }
 
