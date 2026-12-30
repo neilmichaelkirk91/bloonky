@@ -20,6 +20,7 @@ class Menu {
     this.typed = '';
     this.box = null;
     this.aside = true;      // out of the way of the writing, or front and center
+    this.anchor = null;     // where it opened, so changing things doesn't move it under the pointer
   }
   get open() { return this.name !== null; }
   get screen() { return this.screens[this.name](); }
@@ -38,7 +39,7 @@ class Menu {
   }
   close() {
     if (!this.open) return;
-    this.name = null; this.remembered = {}; this.box = null; this.typed = '';
+    this.name = null; this.remembered = {}; this.box = this.anchor = null; this.typed = '';
     this.changed(); this.closed();
   }
   back() {
@@ -170,15 +171,19 @@ class Menu {
 
   /** Works out the menu's size and place. cssFor(size): the writing font at a size.
       `view`: the visible middle of the picture, { x, y, width, height, bulge }.
+      `textWidth`: the widest line of writing. The two sit side by side, mid-screen.
       Returns the clear space left for the writing, or null if there isn't enough. */
-  place(c, view, cssFor, touch) {
+  place(c, view, cssFor, touch, textWidth) {
     const { rows } = this.screen, COLUMNS = 40;
-    const beside = this.aside && view.width >= 1000;   // at the left, or else along the bottom
+    const beside = this.aside && view.width >= 1000;   // or else along the bottom
     c.save();
     c.font = cssFor(100);
     const ratio = c.measureText('ABCDEFGHIJKLMNOPQRSTUVWXYZ').width / 2600;   // an average capital
     c.restore();
-    const w = Math.min(view.width * (beside ? 0.38 : 0.92), 640), pad = Math.min(26, w * 0.05);
+    const near = view.width * 0.012, edge = view.width * 0.02 - view.bulge;
+    // Beside the writing, it slims down a little if that saves covering any.
+    const spare = beside && textWidth ? Math.max(view.width * 0.31, view.width - edge * 2 - near - textWidth) : Infinity;
+    const w = Math.min(view.width * (beside ? 0.38 : 0.92), 640, spare), pad = Math.min(26, w * 0.05);
     let size = Math.min(26, 12.8 / ratio, (w - pad * 2) / COLUMNS / ratio);
     const available = view.height * 0.94, spacing = touch ? 2.3 : 1.55, extra = 5.6;   // title, help and margins, in rows
     size = Math.max(9, Math.min(size, Math.max(size * 0.72, available / ((rows.length + extra * 0.8) * spacing))));
@@ -190,17 +195,19 @@ class Menu {
     this.top = Math.max(0, Math.min(this.top, rows.length - count));
     const h = head + count * rowH + foot;
     const gap = view.width * 0.03, under = view.height - h - gap * 2, below = this.aside && !beside && under >= 150;
-    const x = Math.round(beside ? view.x + gap - view.bulge : view.x + (view.width - w) / 2);
+    if (beside && (!this.anchor || this.anchor.width !== view.width))
+      this.anchor = { width: view.width, x: Math.max(edge, (view.width - w - (textWidth ? near + textWidth : 0)) / 2) };
+    const x = Math.round(beside ? view.x + this.anchor.x : view.x + (view.width - w) / 2);
     const y = Math.round(below ? view.y + view.height - h - gap : view.y + (view.height - h) / 2);
     const valueW = Math.min(cell * 22, w * 0.56), right = x + w - pad;
     const trackW = cell * 13;
     this.box = { x, y, w, h, rowsY: y + head, rowH, count, valueX: right - valueW, valueW, trackX: right - cell * 4 - trackW, trackW, size, cell, pad, head, foot, right };
-    if (beside) return { x: x + w + gap, y: view.y, width: view.width - w - gap * 3 + view.bulge * 2, height: view.height };
+    if (beside) return { beside, x: x + w + near, y: view.y, width: view.x + view.width - edge - (x + w + near), height: view.height };
     return below ? { x: view.x, y: view.y + gap, width: view.width, height: under } : null;
   }
 
-  draw(c, view, colors, cssFor, touch) {
-    this.place(c, view, cssFor, touch);
+  /** Call place() first. */
+  draw(c, colors, cssFor, touch) {
     const { title, back, rows } = this.screen;
     const { x, y, w, h, rowH, count, valueW, trackW, size, cell, pad, head, foot, right } = this.box;
     c.save();

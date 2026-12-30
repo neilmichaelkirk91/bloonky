@@ -2,6 +2,9 @@
 @font-face { font-family: "Share Tech Mono"; src: url("fonts/ShareTechMono-Regular.ttf"); }
 @font-face { font-family: "Press Start 2P"; src: url("fonts/PressStart2P-Regular.ttf"); }
 @font-face { font-family: "Cormorant Garamond"; src: url("fonts/CormorantGaramond-SemiBold.ttf"); }
+@font-face { font-family: "Lora"; font-weight: 400 700; src: url("fonts/Lora-Variable.ttf"); }
+@font-face { font-family: "Literata"; font-weight: 200 900; src: url("fonts/Literata-Variable.ttf"); }
+@font-face { font-family: "Fanwood"; src: url("fonts/FanwoodText-Regular.ttf"); }
 
 :root { color-scheme: dark; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }

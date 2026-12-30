@@ -110,6 +110,20 @@ const FONTS = [
   { name: 'Press Start 2P', size: 12, leading: 1.6 },   // its letters fill the whole line
   // Letters of different widths, kept to a book-sized column with a slim cursor.
   { name: 'Garamond', size: 26, leading: 1.1, css: '"Cormorant Garamond", Garamond, Georgia, serif', book: true, columns: 64 },
+  { name: 'Lora', size: 20, weight: 500, css: '"Lora", Georgia, serif', book: true, columns: 64 },
+  { name: 'Literata', size: 20, weight: 500, css: '"Literata", Georgia, serif', book: true, columns: 64 },
+  { name: 'Fanwood', size: 24, css: '"Fanwood", Georgia, serif', book: true, columns: 64 },
+];
+
+// Manuscript's color schemes, from Break Through: quiet pages with near-neutral
+// text at 7:1 contrast or better. [page, text, cursor] by day, then by night.
+const SCHEMES = [
+  { name: 'PARCHMENT', day: ['#f6f1e7', '#2a2319', '#b24f25'], night: ['#1a1510', '#d7cfbe', '#c8823e'], help: 'Warm cream paper, or candlelit brown at night.' },
+  { name: 'OCEAN', day: ['#e7f2fa', '#1b2531', '#a55725'], night: ['#13212b', '#c7d2df', '#ca904c'], help: 'Pale blue, or blue-gray at night. Copper cursor.' },
+  { name: 'FLORA', day: ['#eaf3e8', '#1f261d', '#9f5b27'], night: ['#141f16', '#ccd4c5', '#cc8a50'], help: 'Soft leaf green, or forest at night. Earthy orange cursor.' },
+  { name: 'INK', day: ['#f0f0f0', '#181818', '#6c6c6c'], night: ['#0f0f0f', '#d7d7d7', '#8d8d8d'], help: 'Plain grays, nothing else.' },
+  { name: 'MERIDIAN', day: ['#ede1cf', '#211511', '#a4462d'], night: ['#1e1110', '#d9c7b7', '#db744b'], help: 'Bone and dried blood, or embers at night. Red cursor.' },
+  { name: 'VOID', day: ['#dadee5', '#151b24', '#285faf'], night: ['#13141f', '#c8d2de', '#5d95d2'], help: 'Overcast slate, or indigo at night. Blue cursor.' },
 ];
 
 const INCH = 96;   // what browsers call an inch; close to a real one on most screens
@@ -133,7 +147,9 @@ const settings = {
   centered: true, typewriter: true, frame: false,
   motion: false, focus: true, sounds: false, volume: 0.6, readout: true,
   margin: null,   // inches on each side, 0 to leave it to the font, or null for usualMargin
-  tweaks: {},   // theme name → the sliders that have been moved
+  scheme: '', night: true,   // Manuscript's colors: '' is its own, or one of SCHEMES by day or night
+  lastOf: {},   // the theme to go back to when switching between CRT and Manuscript
+  tweaks: {},   // theme name → the sliders that have been moved, and colorKey() → the colors
   plan: { danger: false, goal: 'time', time: 15, words: 500, characters: 2000, countUp: false, grace: 5 },
 };
 
@@ -149,7 +165,7 @@ const screen = $('screen'), ink = $('ink');
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const rgba = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1);
 
-const fontCSS = (font, size) => `${size}px ${font.css || `"${font.name}"`}, monospace`;
+const fontCSS = (font, size) => `${font.weight || 400} ${size}px ${font.css || `"${font.name}"`}, monospace`;
 
 // ---- Page: text layout and flat drawing ----------------------------------------
 
@@ -290,17 +306,25 @@ class Page {
     return this.padX + this.slideX + (settings.centered ? (this.width - this.padX * 2 - line.l.width) / 2 : 0);
   }
   top(n) { return this.padY + this.slideY + n * this.lineHeight - this.scroll; }
+  /** The width of the widest line in view. */
+  widest() {
+    let most = 0;
+    for (let n = Math.max(0, this.lineAt(this.indexAt(0, 0))); n < this.lines.length && this.top(n) < this.height; n++) most = Math.max(most, this.lines[n].l.width);
+    return most;
+  }
   /** Move the writing into the `clear` space beside or above the menu, keeping the
       line at `index` in view. No space: back to where it belongs. Returns whether it moved. */
   makeRoom(clear, index) {
     const wasX = this.slideX, wasY = this.slideY;
     this.slideX = this.slideY = 0;
-    if (clear) {
-      this.slideX = clear.x + clear.width / 2 - this.width / 2;
-      if (!settings.centered) this.slideX = Math.max(this.slideX, clear.x - this.padX);   // never hide where lines begin
+    if (clear && clear.beside) {
+      const wide = this.widest(), left = settings.centered ? (this.width - wide) / 2 : this.padX;
+      this.slideX = clear.x - left;
+      // Too wide to fit: centered lines tuck under the menu rather than run off the glass.
+      if (settings.centered) this.slideX -= Math.max(0, wide - clear.width);
+    } else if (clear) {
       const middle = this.top(this.lineAt(index)) + this.lineHeight / 2;
       this.slideY = Math.min(0, clear.y + clear.height / 2 - middle);
-      if (clear.height > this.height * 0.8) this.slideY = 0;
     }
     return this.slideX !== wasX || this.slideY !== wasY;
   }
@@ -532,14 +556,14 @@ class Tube {
       for (const t of this.targets) { gl.deleteFramebuffer(t.f); gl.deleteTexture(t.t); }
       this.targets = [];
       this.burn = [this.target(w, h), this.target(w, h)];
-      this.glow = [2, 4, 8].map(d => ({ d, out: this.target(w / d, h / d), temp: this.target(w / d, h / d) }));
+      this.glow = [2, 4, 8, 32, 64].map(d => ({ d, out: this.target(w / d, h / d), temp: this.target(w / d, h / d) }));
       this.wipe = true;
     }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.textTexture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
 
-    const radius = [1.2, 3.2, 18];   // points, as in MetalView.swift
+    const radius = [1.2, 3.2, 18, 80, 160];   // points: three as in MetalView.swift, then two for the light in the room
     let src = this.textTexture;
     this.glow.forEach(({ d, out, temp }, i) => {
       const sigma = Math.max(0.5, radius[i] * scale / d);
@@ -566,7 +590,7 @@ class Tube {
     this.pass('persistence', write, { textTex: this.textTexture, prevPersist: read.t, stampTex: this.stampTexture }, values);
     if (this.stampRect[2]) this.noStamp();
     this.pass('crt', null, { tex: this.textTexture, persistTex: write.t,
-      glowNear: this.glow[0].out.t, glowMid: this.glow[1].out.t, glowWide: this.glow[2].out.t }, values);
+      glowNear: this.glow[0].out.t, glowMid: this.glow[1].out.t, glowWide: this.glow[2].out.t, glowRoom: this.glow[4].out.t }, values);
     this.burn.reverse();
   }
 }
@@ -592,9 +616,21 @@ let offAt = 0;              // when the tube was switched off by losing a sessio
 let typed = false;          // the words changed by typing, so anything missing was deleted
 let shownScroll = 0;        // where the page was scrolled to in the last picture
 let pulse = 0, lastPulse = 0;   // the red pulse in Break Through: how far through it is, in beats
+let bend = null;            // how curved the picture is right now
+let fresh = [];             // letters just typed, still hot: { at, born }
+let warming = { name: null, from: 0, low: 1 };   // the menu on screen, and when it began to come up
 let notice = null;          // { text, until } shown on the status line
 let hinting = true;         // the status line shows everything, not just the count
 const clock = () => performance.now() / 1000;
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+/** How curved the picture should be. A menu off to the side would look lopsided, so
+    the curve eases off while one is open, except when it's the curve being changed. */
+const properBend = () => {
+  const row = menu.name === 'picture' && menu.screen.rows[menu.at];
+  return settings.theme.curvature * (menu.open && !(row && row.label === 'CURVE') ? 0.2 : 1);
+};
+const HOT = 0.55, FRESH = 8;   // seconds a new letter takes to settle, and how many at once
 
 const shown = () => started ? ink.value : WELCOME;
 const focusEnd = () => ink.selectionDirection === 'backward' ? ink.selectionStart : ink.selectionEnd;
@@ -605,9 +641,30 @@ function select(anchor, focus) {
 }
 function scrolled() { needsDraw = true; }
 
+/** Keep track of letters just typed. Pasting doesn't count. */
+function heat(old, next) {
+  let from = 0, end = old.length, over = next.length;
+  while (from < end && from < over && old[from] === next[from]) from++;
+  while (end > from && over > from && old[end - 1] === next[over - 1]) { end--; over--; }
+  fresh = fresh.filter(f => f.at < from || f.at >= end).map(f => f.at < from ? f : { ...f, at: f.at + over - end });
+  if (over - from <= 2) for (let at = from; at < over; at++) fresh.push({ at, born: clock() });
+  fresh = fresh.slice(-FRESH);
+}
+/** Where those letters are now, for the shader. */
+function hotSpots(now) {
+  const spots = new Float32Array(FRESH * 4);
+  fresh = fresh.filter(f => now - f.born < HOT && f.at < page.text.length);
+  fresh.forEach(({ at, born }, i) => {
+    const { line, x, y } = page.caret(at), half = (page.xOf(page.lines[line], at + 1) - x) / 2;
+    spots.set([x + half, y + page.lineHeight / 2, half, (1 - (now - born) / HOT) ** 2], i * 4);
+  });
+  return spots;
+}
+
 /** Lay the page out again. Anything just deleted leaves its ghost on the glass. */
 function relayout() {
   const next = shown(), old = page.text;
+  if (old !== next) { if (typed) heat(old, next); else fresh = []; }
   if (typed && settings.theme.burnInAmount > 0) {
     let from = 0, end = old.length, over = next.length;
     while (from < end && from < over && old[from] === next[from]) from++;
@@ -642,6 +699,7 @@ function sessionTick() {
   if (state === was) return;
   if (state === 'done') review = finishSession('done');   // shown at the next pause, so it never lands mid-sentence
   if (state === 'lost') loseSession();
+  if (review && menu.name === 'current') menu.show('done');
 }
 setInterval(sessionTick, 500);
 
@@ -679,19 +737,26 @@ function tick() {
   const status = JSON.stringify(statusLine(now));
   if (!offAt && status !== lastStatus) { lastStatus = status; needsDraw = true; }
 
+  // The curve and the menu ease in smoothly, whatever the film is doing. For people
+  // who ask for less motion the curve just switches; the menu only fades, so it stays.
+  const proper = properBend(), passed = Math.min(0.1, now - lastPulse);
+  if (bend === null || calm.matches || Math.abs(proper - bend) < 0.0005) bend = proper; else bend += (proper - bend) * (1 - Math.exp(-passed * 12));
+  if (menu.name !== warming.name) warming = { name: menu.name, from: now, low: !menu.open || isBook(settings.theme) ? 1 : warming.name ? 0.5 : 0 };
+  const warm = Math.min(1, warming.low + (now - warming.from) / 0.45), moving = bend !== proper || warm < 1;
+
   // Typing shows at once; everything else waits for the next film frame.
   const filmFrame = Math.floor(now * FPS);
-  if (!(needsDraw && !offAt) && filmFrame === lastFilmFrame) return;
+  if (!(needsDraw && !offAt) && !moving && filmFrame === lastFilmFrame) return;
   lastFilmFrame = filmFrame;
 
   if (needsDraw && !offAt) {
     const menuFont = size => fontCSS(settings.font, size);
-    const clear = menu.open ? menu.place(page.ctx, view(), menuFont, touch) : null;
+    const clear = menu.open ? menu.place(page.ctx, view(), menuFont, touch, page.widest()) : null;
     if (page.makeRoom(clear, Math.min(at, page.text.length))) tube.clearBurnIn();
     page.faded = menu.open && !clear;
     page.draw(from, to, settings.focus && started && !page.faded ? at : null);
     drawStatus(page.ctx, now);
-    if (menu.open) menu.draw(page.ctx, view(), clearColors(), menuFont, touch);
+    if (menu.open) menu.draw(page.ctx, clearColors(), menuFont, touch);
     tube.setPicture(page.canvas, page.scale);
     needsDraw = false;
   }
@@ -713,13 +778,16 @@ function tick() {
   const beat = at0 < 0.28 ? 0.08 + 0.92 * rise * rise * (3 - 2 * rise) : Math.exp(-(at0 - 0.28) * 3.5);
   const alarm = offAt ? 1 - off : Math.min(1, panic * 8) * (panic * 0.3 + beat * (0.4 + panic * 0.3));
   tube.frame(filmFrame / FPS, {
-    ...t,
+    ...t, cursorColor: rgba(t.cursor || t.text),
     textColor: rgba(t.text), backgroundColor: rgba(t.back),
     glowAmount: t.glowAmount + alarm * 0.7, halation: t.halation + alarm * 2.2,
     flickerIntensity: still ? 0 : t.flickerIntensity,
     jitterAmount: still ? 0 : t.jitterAmount,
     glowingLine: still ? 0 : t.glowingLine,
     horizontalSync: still ? 0 : t.horizontalSync,
+    bend, glass: isBook(t) ? 0 : 1 - Math.min(1, off * 5),
+    'fresh[0]': hotSpots(now), freshHeight: page.lineHeight,
+    menuWarm: warm, menuRect: menu.box ? [menu.box.x / page.width, menu.box.y / page.height, menu.box.w / page.width, menu.box.h / page.height] : [0, 0, 0, 0],
     alarm, drift: still ? 0 : alarm * 0.004,
     shift: [0, (page.scroll - shownScroll) / page.height],
     collapse: still ? 0 : off,   // without motion the picture simply cuts out
@@ -745,7 +813,7 @@ function view() {
   const vv = window.visualViewport, bottom = vv && vv.scale < 1.05 ? Math.min(window.innerHeight, vv.offsetTop + vv.height) : window.innerHeight;
   const shrink = settings.frame ? 0.88 : 1, w = window.innerWidth * shrink, h = bottom - window.innerHeight * (1 - shrink);
   return { x: (page.width - w) / 2, y: (page.height - window.innerHeight * shrink) / 2, width: w, height: h,
-           bulge: settings.frame ? 0 : w * settings.theme.curvature * 0.2 };   // how far the glass draws the sides inward
+           bulge: settings.frame ? 0 : w * properBend() * 0.2 };   // how far the glass draws the sides inward
 }
 
 function pageWords() {
@@ -873,9 +941,9 @@ function savePage() {
   }
 }
 function saveLook() {
-  const { theme, font, size, centered, typewriter, motion, frame, focus, sounds, volume, readout, margin, tweaks, plan } = settings;
+  const { theme, font, size, centered, typewriter, motion, frame, focus, sounds, volume, readout, margin, scheme, night, lastOf, tweaks, plan } = settings;
   try {
-    store(LOOK_KEY, { theme: theme.name, font: font.name, size, centered, typewriter, motion, frame, focus, sounds, volume, readout, margin, tweaks, plan, usual });
+    store(LOOK_KEY, { theme: theme.name, font: font.name, size, centered, typewriter, motion, frame, focus, sounds, volume, readout, margin, scheme, night, lastOf, tweaks, plan, usual });
   } catch { /* the look isn't worth interrupting anyone for */ }
 }
 
@@ -901,12 +969,15 @@ function loadPresets() {
     for (const key in look) if (typeof p[key] === typeof look[key]) look[key] = p[key];
     for (const key of ['text', 'back']) if (!/^#[0-9a-f]{6}$/i.test(look[key])) look[key] = THEMES[0][key];
     if (FONTS.some(f => f.name === p.font) && p.size >= 12 && p.size <= 48) Object.assign(look, { font: p.font, size: p.size });
+    if (/^#[0-9a-f]{6}$/i.test(p.cursor)) look.cursor = p.cursor;
     if (typeof p.centered === 'boolean') look.centered = p.centered;
     if (p.margin === null || Number.isFinite(p.margin)) look.margin = p.margin;
     return { ...look, from: p.from, mine: true };
   });
 }
 const everyTheme = () => [...THEMES, ...presets];
+/** Manuscript, or a look saved from it. Everything else is a CRT. */
+const isBook = theme => theme.name === 'Manuscript' || theme.from === 'Manuscript';
 const isMine = name => presets.some(p => p.name === name);
 
 // Some themes bring their own font, size, centering or margins. These are what to go back to.
@@ -919,11 +990,35 @@ function rememberUsual() {
 function wear(name) {
   rememberUsual();
   settings.theme = themed(name);
-  const theme = settings.theme, from = theme.font ? theme : usual;
+  const theme = settings.theme, from = theme.font ? theme : usual.font ? usual : { font: FONTS[0].name, size: FONTS[0].size };
   for (const key of ['centered', 'margin']) settings[key] = [theme, usual, settings].find(from => key in from)[key];   // an unset margin is null, and counts
   const font = FONTS.find(f => f.name === from.font);
   if (font && (font !== settings.font || from.size !== settings.size)) pickFont(font, from.size); else restyle();
 }
+/** From CRTs to Manuscript or back, to whichever was on last. */
+function switchType() {
+  const { theme, lastOf } = settings, book = !isBook(theme);
+  lastOf[book ? 'crt' : 'book'] = theme.name;
+  const last = everyTheme().find(t => t.name === lastOf[book ? 'book' : 'crt'] && isBook(t) === book);
+  wear(last ? last.name : book ? 'Manuscript' : THEMES[0].name);
+  menu.anchor = null;   // a different font needs different room
+}
+const ORIGINAL = { name: 'ORIGINAL', help: 'Cream on dark brown.' };
+/** Everything the Scheme setting steps through: Manuscript's own colors, Break
+    Through's, and any looks saved from Manuscript. */
+const schemes = () => [ORIGINAL, ...SCHEMES, ...presets.filter(isBook)];
+const schemeNow = () => {
+  const { theme, scheme } = settings;
+  return schemes().find(s => theme.mine ? s.mine && s.name === theme.name : s.name === (scheme || 'ORIGINAL')) || ORIGINAL;
+};
+function pickScheme(to) {
+  if (to.mine) { wear(to.name); return; }
+  settings.scheme = to.day ? to.name : '';
+  if (settings.theme.mine) { wear('Manuscript'); return; }
+  settings.theme = themed('Manuscript');   // the font and size stay as they are
+  restyle();
+}
+
 /** Keep everything about how the page looks now as a theme. Returns whether it worked. */
 function savePreset(name) {
   const { degrade, mine, from, ...look } = settings.theme, old = look.name;
@@ -934,7 +1029,7 @@ function savePreset(name) {
   if (at < 0) list.push(made); else list[at] = made;
   try { store(PRESET_KEY, list); } catch { return false; }
   loadPresets();
-  delete settings.tweaks[old]; delete settings.tweaks[name];   // the changes live in the new one now
+  delete settings.tweaks[colorKey(old)]; delete settings.tweaks[old]; delete settings.tweaks[name];   // the changes live in the new one now
   settings.theme = themed(name);
   restyle();
   return true;
@@ -948,11 +1043,15 @@ function deletePreset() {
   loadPresets();
 }
 
+/** Where color changes are kept. Each of Manuscript's schemes has its own. */
+const colorKey = name => name === 'Manuscript' && settings.scheme ? `Manuscript ${settings.scheme} ${settings.night ? 'night' : 'day'}` : name;
 /** A theme with this person's colors and slider changes on top. */
 function themed(name) {
   const made = everyTheme().find(t => t.name === name) || THEMES[0], theme = { ...made, degrade: 0.5 }, tweaks = settings.tweaks[made.name] || {};
   for (const [, key, low, high] of SLIDERS) if (Number.isFinite(tweaks[key])) theme[key] = clamp(tweaks[key], low, high);
-  for (const key of ['text', 'back']) if (/^#[0-9a-f]{6}$/i.test(tweaks[key])) theme[key] = tweaks[key];
+  const scheme = made.name === 'Manuscript' && SCHEMES.find(s => s.name === settings.scheme), colors = settings.tweaks[colorKey(made.name)] || {};
+  if (scheme) [theme.back, theme.text, theme.cursor] = scheme[settings.night ? 'night' : 'day'];
+  for (const key of ['text', 'back']) if (/^#[0-9a-f]{6}$/i.test(colors[key])) theme[key] = colors[key];
   return age(theme);
 }
 /** Degrade: 0 is a healthy tube, 0.5 the theme as it was made, 1 is falling apart. */
@@ -963,9 +1062,9 @@ function age(theme) {
 }
 /** Remember one change to the current theme. */
 function tweak(key, value) {
-  const { theme, tweaks } = settings;
+  const { theme, tweaks } = settings, at = key === 'text' || key === 'back' ? colorKey(theme.name) : theme.name;
   theme[key] = value;
-  tweaks[theme.name] = { ...tweaks[theme.name], [key]: value };
+  tweaks[at] = { ...tweaks[at], [key]: value };
   if (!sliding) saveLook();
 }
 
@@ -981,6 +1080,14 @@ const fromHex = hex => {
   const h = high === r ? (g - b) / range + 6 : high === g ? (b - r) / range + 2 : (r - g) / range + 4;
   return [h / 6 % 1, range / (1 - Math.abs(2 * l - 1)), l];
 };
+/** Back to the theme's own colors, keeping its slider changes. */
+function resetColors() {
+  const { theme, tweaks } = settings, at = colorKey(theme.name), { text, back, ...rest } = tweaks[at] || {};
+  if (Object.keys(rest).length) tweaks[at] = rest; else delete tweaks[at];
+  settings.theme = themed(theme.name);
+  restyle();
+}
+
 // Black and gray have no hue to read back, so the sliders' own positions are kept.
 const mixed = {};
 const mixOf = key => {
@@ -1000,6 +1107,12 @@ function restore() {
   const look = stored(LOOK_KEY) || {}, plan = look.plan || {};
   if (look.tweaks && typeof look.tweaks === 'object') settings.tweaks = look.tweaks;
   loadPresets();
+  if (SCHEMES.some(s => s.name === look.scheme)) settings.scheme = look.scheme;
+  if (typeof look.night === 'boolean') settings.night = look.night;
+  // For a day, schemes were saved as if they were hand-picked colors.
+  const book = settings.tweaks.Manuscript, was = book && SCHEMES.flatMap(s => ['day', 'night'].map(time => ({ s, time }))).find(({ s, time }) => s[time][0] === book.back && s[time][1] === book.text);
+  if (was) { settings.scheme = was.s.name; settings.night = was.time === 'night'; delete book.text; delete book.back; }
+  if (look.lastOf && typeof look.lastOf === 'object') settings.lastOf = look.lastOf;
   settings.theme = themed(look.theme);
   if (look.usual && typeof look.usual === 'object') {
     const { font, size, centered, margin } = look.usual;
@@ -1238,7 +1351,7 @@ ink.addEventListener('keydown', e => {
     applies to the image, so clicks are exact right out to the curved edges. */
 function flatPoint(e) {
   const x = e.clientX / window.innerWidth * 2 - 1, y = e.clientY / window.innerHeight * 2 - 1;
-  const bend = (1 + settings.theme.curvature * (x * x + y * y) * 0.5) / overscan();
+  const bend = (1 + (bend ?? settings.theme.curvature) * (x * x + y * y) * 0.5) / overscan();
   return [(x * bend * 0.5 + 0.5) * page.width, (y * bend * 0.5 + 0.5) * page.height];
 }
 
@@ -1354,26 +1467,34 @@ function pickFont(font, size = font.size) {
   document.fonts.load(fontCSS(font, size)).catch(() => {}).then(restyle);
 }
 
+/** The running session in two parts, such as ['04:53 LEFT', '15 WORDS']. */
+const progress = () => session ? session.readout(clock()).split('  ') : ['', ''];
+
 const menu = new Menu({
   main: () => ({ title: 'BLOONKY', aside: true, rows: [
-    { label: 'KEEP WRITING', help: 'Back to your page.', press: () => menu.close() },
-    session ? { label: 'STOP THE SESSION', help: session.readout(clock()), press: stopAndReview }
-            : go('WRITING SESSION', 'session', 'A timer, a goal, or Break Through mode.'),
+    session ? { label: 'CURRENT SESSION', help: 'See how it\'s going, or stop.', opens: true, value: () => `${progress()[0]} >`, press: () => menu.show('current') }
+            : go('CHOOSE MODE', 'session', 'A timer, a goal, or Break Through mode.'),
     go('PAGES', 'pages', 'Start a new page or go back to an old one.'),
-    stats(),
-    go('LOOK', 'look', 'Theme, font, focus and typewriter modes.'),
-    go('PICTURE', 'picture', 'Fine-tune the glow, scanlines and the rest.'),
+    go('LOOK', 'look', 'CRT or manuscript, colors and the picture.'),
+    go('LAYOUT', 'layout', 'Font, size, margins, focus and typewriter.'),
     go('SOUND', 'sound', 'Typing sounds and how loud they are.'),
+    stats(),
     { label: 'DOWNLOAD', help: 'Keep this page as a text file.', off: !started || !ink.value, press: () => { download(); menu.close(); } },
     ...(document.fullscreenEnabled ? [{ label: 'FULL SCREEN', help: 'Fill the whole display.', value: () => document.fullscreenElement ? 'ON' : 'OFF',
       press: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); } }] : []),
-    { label: 'DEGAUSS', help: 'Give the tube a good thump.', press: () => { menu.close(); degaussAt = clock(); Sounds.degauss(); } },
+  ] }),
+
+  // Break Through has its own menu, 'risk'.
+  current: () => ({ title: 'CURRENT SESSION', back: 'main', rows: [
+    { label: 'PROGRESS', value: () => progress()[0], help: 'The clock keeps going while you\'re in here.' },
+    { label: session && ['words', 'characters'].includes(session.plan.goal) ? 'TIME' : 'WRITTEN', value: () => progress()[1], help: 'So far, in this session.' },
+    { label: 'STOP THE SESSION', help: 'Your writing stays right where it is.', press: stopAndReview },
   ] }),
 
   session: () => {
     const p = settings.plan, changed = () => saveLook(), goals = p.danger ? ['time', 'words', 'characters'] : Object.keys(GOALS);
     if (!goals.includes(p.goal)) p.goal = 'time';
-    return { title: 'WRITING SESSION', back: 'main', rows: [
+    return { title: 'CHOOSE MODE', back: 'main', rows: [
       { label: 'MODE', value: () => p.danger ? 'BREAK THROUGH' : 'NO PRESSURE',
         help: p.danger ? 'Stop typing and lose it all. Starts on a fresh page; your other pages are safe.' : 'Just you and a goal. Works on the page you\'re on.',
         nudge: () => { p.danger = !p.danger; changed(); } },
@@ -1411,20 +1532,20 @@ const menu = new Menu({
   },
 
   look: () => ({ title: 'LOOK', back: 'main', rows: [
-    { label: 'THEME', value: () => settings.theme.name.toUpperCase(), help: isMine(settings.theme.name) ? 'One of yours.' : 'Each one is a different old monitor.', nudge: by => wear(cycle(everyTheme().map(t => t.name), settings.theme.name, by)) },
-    { label: 'FONT', value: () => settings.font.name.toUpperCase(), help: 'The menu follows along.', nudge: by => pickFont(cycle(FONTS, settings.font, by)) },
-    { label: 'TEXT SIZE', value: () => String(settings.size), help: 'How big your writing is.', nudge: by => { settings.size = clamp(settings.size + by * 2, 12, 48); restyle(); } },
-    { label: 'SIDE MARGINS', value: () => sideMargin() ? `${sideMargin()} ${sideMargin() === 1 ? 'INCH' : 'INCHES'}` : 'AUTOMATIC',
-      help: mostMargin() < 0.5 ? 'This window is too narrow for margins.' : touch ? 'Space on each side of your writing.' : 'Space on each side. Left and right, or type a number.',
-      nudge: by => { settings.margin = clamp(sideMargin() + by * 0.5, 0, mostMargin()); restyle(); },
-      digits: n => { settings.margin = Math.min(n, mostMargin()); restyle(); } },
-    go('COLORS', 'colors', 'Pick your own for the text and the background.'),
-    onOff('CENTER', 'centered', 'Center every line, or line them up on the left.', () => tube.clearBurnIn()),
-    onOff('TYPEWRITER', 'typewriter', 'Keep the line you\'re writing mid-screen.', restyle),
-    onOff('FOCUS', 'focus', 'Dim everything but the paragraph you\'re in.'),
+    { label: 'TYPE', value: () => isBook(settings.theme) ? 'MANUSCRIPT' : 'CRT', help: isBook(settings.theme) ? 'A quiet page in a book font.' : 'Old monitors, with all the glow.', nudge: switchType },
+    ...(isBook(settings.theme) ? [
+      { label: 'SCHEME', value: () => schemeNow().name.toUpperCase(), help: schemeNow().mine ? 'One of yours.' : schemeNow().help, nudge: by => pickScheme(cycle(schemes(), schemeNow(), by)) },
+      { label: 'PAGE', value: () => settings.theme.mine ? 'AS SAVED' : !settings.scheme || settings.night ? 'DARK' : 'LIGHT', help: 'Every scheme comes in light and dark.', off: !schemeNow().day,
+        nudge: () => { settings.night = !settings.night; settings.theme = themed('Manuscript'); restyle(); } },
+    ] : [
+      { label: 'THEME', value: () => settings.theme.name.toUpperCase(), help: isMine(settings.theme.name) ? 'One of yours.' : 'Each one is a different old monitor.',
+        nudge: by => wear(cycle(everyTheme().filter(t => !isBook(t)).map(t => t.name), settings.theme.name, by)) },
+    ]),
+    go('COLORS', 'colors', 'Adjust the text and the background.'),
+    go('PICTURE', 'picture', 'Fine-tune the glow, scanlines and the rest.'),
     onOff('MOTION', 'motion', 'Flicker, jitter and the moving scan beam.'),
     onOff('MONITOR FRAME', 'frame', 'Show the plastic around the glass.', restyle),
-    { label: 'SAVE THIS LOOK', value: () => told.look || '>', opens: true, help: 'Keep these colors, sliders, font and margins as your own theme.', press: () => {
+    { label: 'SAVE THIS LOOK', value: () => told.look || '>', opens: true, help: 'Keeps these colors, sliders and layout as your own.', press: () => {
       let n = 1;
       while (isMine(`MY LOOK ${n}`)) n++;
       draft = isMine(settings.theme.name) ? settings.theme.name : `MY LOOK ${n}`;
@@ -1434,6 +1555,18 @@ const menu = new Menu({
     ...(isMine(settings.theme.name) ? [{ label: clock() < sureLook ? 'REALLY DELETE IT?' : 'DELETE THIS LOOK',
       help: clock() < sureLook ? 'Press again to delete it for good.' : `Removes ${settings.theme.name} from your themes. Asks once more first.`,
       press: () => { if (clock() < sureLook) { sureLook = 0; deletePreset(); told.look = 'DELETED'; } else sureLook = clock() + 5; } }] : []),
+  ] }),
+
+  layout: () => ({ title: 'LAYOUT', back: 'main', rows: [
+    { label: 'FONT', value: () => settings.font.name.toUpperCase(), help: 'The menu follows along.', nudge: by => pickFont(cycle(FONTS, settings.font, by)) },
+    { label: 'TEXT SIZE', value: () => String(settings.size), help: 'How big your writing is.', nudge: by => { settings.size = clamp(settings.size + by * 2, 12, 48); restyle(); } },
+    { label: 'SIDE MARGINS', value: () => sideMargin() ? `${sideMargin()} ${sideMargin() === 1 ? 'INCH' : 'INCHES'}` : 'AUTOMATIC',
+      help: mostMargin() < 0.5 ? 'This window is too narrow for margins.' : touch ? 'Space on each side of your writing.' : 'Space on each side. Left and right, or type a number.',
+      nudge: by => { settings.margin = clamp(sideMargin() + by * 0.5, 0, mostMargin()); restyle(); },
+      digits: n => { settings.margin = Math.min(n, mostMargin()); restyle(); } },
+    onOff('CENTER', 'centered', 'Center every line, or line them up on the left.', () => tube.clearBurnIn()),
+    onOff('TYPEWRITER', 'typewriter', 'Keep the line you\'re writing mid-screen.', restyle),
+    onOff('FOCUS', 'focus', 'Dim everything but the paragraph you\'re in.'),
   ] }),
 
   save: () => {
@@ -1462,7 +1595,7 @@ const menu = new Menu({
 
   picture: () => {
     const { theme, tweaks } = settings;
-    return { title: `PICTURE: ${theme.name.toUpperCase()}`, back: 'main', rows: [
+    return { title: `PICTURE: ${theme.name.toUpperCase()}`, back: 'look', rows: [
       ...SLIDERS.map(([label, key, low, high, help]) => ({
         label, help, level: () => (theme[key] - low) / (high - low),
         setLevel: v => {
@@ -1471,13 +1604,14 @@ const menu = new Menu({
           if (key === 'degrade') age(theme);
         },
       })),
-      { label: 'RESET THIS THEME', help: 'Put its sliders and colors back how they started.', off: !tweaks[theme.name],
-        press: () => { delete tweaks[theme.name]; settings.theme = themed(theme.name); restyle(); } },
+      { label: 'RESET THIS THEME', help: 'Put its sliders and colors back how they started.', off: !tweaks[theme.name] && !tweaks[colorKey(theme.name)],
+        press: () => { delete tweaks[theme.name]; delete tweaks[colorKey(theme.name)]; settings.theme = themed(theme.name); restyle(); } },
+      { label: 'DEGAUSS', help: 'Give the tube a good thump.', press: () => { menu.close(); degaussAt = clock(); Sounds.degauss(); } },
     ] };
   },
 
   colors: () => {
-    const { theme, tweaks } = settings, mine = tweaks[theme.name] || {}, faint = contrast(theme.text, theme.back) < 3;
+    const { theme, tweaks } = settings, mine = tweaks[colorKey(theme.name)] || {}, faint = contrast(theme.text, theme.back) < 3;
     const bar = (name, key, i, help) => ({
       label: name, help: faint ? 'These two are close together, so it may be hard to read.' : help,
       level: () => mixOf(key)[i],
@@ -1494,13 +1628,9 @@ const menu = new Menu({
       bar(`${what} RICHNESS`, key, 1, 'Gray at one end, vivid at the other.'),
       bar(`${what} BRIGHTNESS`, key, 2, 'Black at one end, white at the other.'),
     ];
-    return { title: `COLORS: ${theme.name.toUpperCase()}`, back: 'look', rows: [
+    return { title: `COLORS: ${(isBook(theme) ? schemeNow().name : theme.name).toUpperCase()}`, back: 'look', rows: [
       ...three('TEXT', 'text', 'your writing'), ...three('PAGE', 'back', 'the background'),
-      { label: 'RESET COLORS', help: 'Back to this theme\'s own colors.', off: !mine.text && !mine.back, press: () => {
-        const { text, back, ...rest } = mine;
-        if (Object.keys(rest).length) tweaks[theme.name] = rest; else delete tweaks[theme.name];
-        settings.theme = themed(theme.name); restyle();
-      } },
+      { label: 'RESET COLORS', help: isBook(theme) ? 'Back to this scheme\'s own colors.' : 'Back to this theme\'s own colors.', off: !mine.text && !mine.back, press: resetColors },
     ] };
   },
 
@@ -1513,13 +1643,13 @@ const menu = new Menu({
   risk: () => {
     const now = clock(), left = session && session.warning(now);
     return { title: left ? `STILL THERE?  ${left}` : 'THE CLOCK IS RUNNING', aside: false, rows: [
-      { label: 'KEEP WRITING', help: 'This menu doesn\'t stop the clock.', press: () => menu.close() },
-      { label: 'SAVE AND STOP', help: 'Keeps what you\'ve written as your page.', press: stopAndReview },
+      { label: 'SAVE AND STOP', help: `${touch ? 'Close' : 'Esc'} to keep writing. The clock is still running!`, press: stopAndReview },
     ] };
   },
 
   done: () => {
     const r = review, t = tally(pastSessions());
+    r.seen = true;
     const rows = [
       ...(saveFailed ? [{ label: 'NOT SAVED! DOWNLOAD IT NOW', help: 'This browser\'s storage is full or switched off.' }] : []),
       { label: 'WRITTEN', value: () => many(r.words, 'WORD'), help: r.record ? 'Your biggest session yet!' : 'New words in this session.' },
@@ -1527,16 +1657,15 @@ const menu = new Menu({
       ...(r.speed ? [{ label: 'SPEED', value: () => `${r.speed} A MINUTE`, help: 'Average words a minute, pauses and all.' }] : []),
       { label: 'TODAY', value: () => many(t.today, 'WORD'), help: 'Every session today, added up.' },
       ...(t.streak ? [{ label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row with a goal reached.' }] : []),
-      { label: 'KEEP WRITING', help: r.stopped ? 'Back to your page, with no clock running.' : touch ? 'Back to your page.' : 'Or just start typing.', press: () => menu.close() },
       { label: 'COPY', value: () => told.copy || '', help: 'Puts the whole page on your clipboard.', off: !ink.value,
         press: () => copyPage().then(ok => { told.copy = ok ? 'COPIED' : 'COULDN\'T COPY'; say(told.copy); needsDraw = true; }) },
       { label: 'DOWNLOAD', value: () => told.download || '', help: 'Keeps the whole page as a text file.', off: !ink.value,
         press: () => { download(); told.download = 'CHECK DOWNLOADS'; } },
       { label: 'GO AGAIN', help: settings.plan.danger ? 'Same session, fresh page. This one stays in Pages.' : 'Same session, carrying on from here.', press: beginSession },
       stats(),
-      { label: 'MAIN MENU', help: saveFailed ? 'Download your writing first!' : 'Your writing is saved.', press: () => menu.show('main') },
+      { label: 'MAIN MENU', help: saveFailed ? 'Download your writing first!' : touch ? 'Your writing is saved.' : 'Your writing is saved. To carry on with it, just type.', press: () => menu.show('main') },
     ];
-    const first = saveFailed ? 'DOWNLOAD' : r.stopped ? 'MAIN MENU' : 'KEEP WRITING';
+    const first = saveFailed ? 'DOWNLOAD' : 'MAIN MENU';
     return { title: r.record ? `${r.word} A NEW RECORD` : r.word, aside: false, back: r.stopped ? 'main' : undefined, start: rows.findIndex(row => row.label === first), rows };
   },
 
@@ -1564,7 +1693,7 @@ const menu = new Menu({
   ] }),
 }, {
   changed: () => { needsDraw = true; },
-  closed: () => { sureUntil = sureLook = 0; review = null; told = {}; lastActivity = clock(); backToWriting(); },
+  closed: () => { sureUntil = sureLook = 0; if (review && review.seen) review = null; told = {}; lastActivity = clock(); backToWriting(); },
   say,
 });
 
@@ -1579,7 +1708,8 @@ window.addEventListener('keydown', e => {
   if (offAt) { if (!e.metaKey && !e.ctrlKey) e.preventDefault(); return; }
   const shortcut = (e.metaKey || e.ctrlKey) && e.key === '/';   // Esc leaves full screen, so there's a second way in
   // On the end screen, typing simply carries on with the page.
-  if (menu.name === 'done' && /^\S$/u.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) { menu.close(); return; }
+  const carryOn = menu.name === 'done' && (/^\S$/u.test(e.key) || (e.key === ' ' && menu.screen.rows[menu.at].label === 'MAIN MENU'));
+  if (carryOn && !e.metaKey && !e.ctrlKey && !e.altKey) { menu.close(); return; }
   if (shortcut || (e.key === 'Escape' && !menu.open && !e.repeat)) {
     e.preventDefault(); e.stopPropagation();
     if (menu.open) menu.close(); else openMenu();

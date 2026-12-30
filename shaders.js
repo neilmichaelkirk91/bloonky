@@ -24,6 +24,7 @@ uniform sampler2D persistTex;
 uniform sampler2D glowNear;
 uniform sampler2D glowMid;
 uniform sampler2D glowWide;
+uniform sampler2D glowRoom;
 uniform vec4 u_textColor;
 uniform vec4 u_backgroundColor;
 uniform vec2 u_resolution;
@@ -52,8 +53,14 @@ uniform float u_pixelScale;
 uniform float u_bezel;
 uniform float u_frameStep;
 uniform float u_overscan;
+uniform vec4 u_cursorColor;
 uniform float u_collapse;
 uniform float u_alarm;
+uniform float u_bend;
+uniform float u_glass;
+uniform vec4 u_menuRect;
+uniform float u_menuWarm;
+uniform float u_freshHeight;
 
 float sq(float x) { return x * x; }
 
@@ -78,6 +85,36 @@ vec2 barrelDistort(vec2 uv, float curvature) {
 
 vec3 toDisplay(vec3 linear) {
     return pow(max(linear, vec3(0.0)), vec3(1.0 / 2.2));
+}
+
+uniform vec4 u_fresh[8];
+
+float softNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i + 7.3), hash21(i + vec2(8.3, 7.3)), f.x),
+               mix(hash21(i + vec2(7.3, 8.3)), hash21(i + 8.3), f.x), f.y);
+}
+
+// Specks and a few hairs, at fixed places on the glass. p is in points.
+float dust(vec2 p) {
+    float sum = 0.0;
+    vec2 cell = floor(p / 23.0), at = fract(p / 23.0) * 23.0;
+    float pick = hash21(cell + 3.7);
+    if (pick > 0.72) {
+        vec2 spot = 4.0 + 15.0 * vec2(hash21(cell + 11.1), hash21(cell + 29.9));
+        float size = 0.45 + 1.0 * sq(hash21(cell + 47.3));
+        sum += (1.0 - smoothstep(size * 0.5, size + 0.5, length(at - spot))) * (0.35 + 0.65 * hash21(cell + 61.7));
+    }
+    cell = floor(p / 210.0); at = fract(p / 210.0) * 210.0;
+    if (hash21(cell + 83.1) > 0.70) {
+        float turn = hash21(cell + 5.9) * 6.2831853, reach = 14.0 + 16.0 * hash21(cell + 17.7);
+        vec2 q = at - (55.0 + 100.0 * vec2(hash21(cell + 23.3), hash21(cell + 37.1)));
+        q = vec2(q.x * cos(turn) - q.y * sin(turn), q.x * sin(turn) + q.y * cos(turn));
+        q.y += sq(q.x / reach) * reach * 0.5;
+        sum += (1.0 - smoothstep(0.25, 0.9, abs(q.y))) * (1.0 - smoothstep(reach * 0.6, reach, abs(q.x))) * 0.55;
+    }
+    return sum;
 }
 
 float tvGlow = 0.0;
@@ -138,6 +175,7 @@ vec4 shade() {
                       + vec3(0.005), 1.0);
     }
 
+    cuv = (barrelDistort(uv, u_bend) - 0.5) / u_overscan + 0.5;
     if (u_collapse > 0.0) {
         cuv = switchOff(cuv);
         if (cuv.x < 0.0 || cuv.x > 1.0 || cuv.y < 0.0 || cuv.y > 1.0)
@@ -305,11 +343,47 @@ vec4 shade() {
     tight = max(tight - u_backgroundColor.rgb * light, 0.0);
     halo  = max(halo  - u_backgroundColor.rgb * light, 0.0);
 
+    float glass = u_glass * (1.0 - light);
+    // New letters land white-hot and settle.
+    vec2 here = cuv * u_resolution / u_pixelScale;
+    float heat = 0.0;
+    for (int i = 0; i < 8; i++) {
+        if (u_fresh[i].w <= 0.0) continue;
+        vec2 off = max(abs(here - u_fresh[i].xy) - vec2(u_fresh[i].z, u_freshHeight * 0.3), 0.0) / (u_freshHeight * 0.3);
+        heat = max(heat, u_fresh[i].w * exp(-dot(off, off)));
+    }
+    heat *= glass;
+    vec3 above = abs(base - u_backgroundColor.rgb), full = abs(u_textColor.rgb - u_backgroundColor.rgb);
+    float inked = min(1.0, (above.r + above.g + above.b) / max(full.r + full.g + full.b, 0.05));
+    base = mix(base, mix(u_textColor.rgb, vec3(1.0), 0.75) * 1.2, inked * heat * 0.85);
+    tight *= 1.0 + heat * 1.3;
+    halo  *= 1.0 + heat * 1.6;
+
+    // A menu comes up dim and blurry, glow first, then sharpens.
+    float menuOn = 1.0;
+    if (u_menuWarm < 1.0) {
+        vec2 mid = u_menuRect.xy + u_menuRect.zw * 0.5;
+        vec2 out_ = max(abs(cuv - mid) - u_menuRect.zw * 0.5, 0.0) * u_resolution / u_pixelScale;
+        float within = exp(-dot(out_, out_) / 60.0);
+        menuOn = mix(1.0, smoothstep(0.15, 0.95, u_menuWarm), within);
+        base = mix(u_backgroundColor.rgb, base, menuOn);
+        tight *= mix(1.0, smoothstep(0.05, 0.75, u_menuWarm), within);
+        halo  *= mix(1.0, smoothstep(0.0, 0.45, u_menuWarm) * (2.4 - 1.4 * u_menuWarm), within);
+        pool  *= mix(1.0, smoothstep(0.0, 0.6, u_menuWarm), within);
+    }
+
+    // The words light the room.
+    vec3 backLight = pow(u_backgroundColor.rgb, vec3(2.2));
+    vec3 room = max(textureLod(glowRoom, cuv, 0.0).rgb - backLight, 0.0) * glass;
+    room /= 1.0 + max(room.r, max(room.g, room.b)) * 22.0;   // a full page mustn't fog its own words
+    vec3 middle = max(textureLod(glowRoom, vec2(0.5), 0.0).rgb - backLight, 0.0);
+    float lit = min(1.0, sqrt(max(middle.r, max(middle.g, middle.b))) * 5.0);
+
     vec3 color = base * focusDim
                  + tight * u_glowAmount * 1.4
                  + halo  * u_halation   * 1.1;
     // Light adds up linearly, so the pool is mixed in linear space.
-    color = toDisplay(pow(color, vec3(2.2)) + pool * u_halation * 1.5);
+    color = toDisplay(pow(color, vec3(2.2)) + (pool * u_halation + room * (0.5 + u_halation)) * 1.5);
 
     // 4b) Burn-in / phosphor persistence — a soft underlay of the historical
     //     bright pixels, decayed each frame in the persistence pass. Tinted
@@ -320,7 +394,7 @@ vec4 shade() {
     //     bounces around. We also crank the contribution during chaos so the
     //     "memory" reads as the dominant on-screen content for a moment —
     //     this is the visual that ties degauss + burn-in together.
-    vec3 burn = textureLod(persistTex, cuvStable, 0.0).rgb;
+    vec3 burn = textureLod(persistTex, cuvStable, 0.0).rgb * menuOn;
     float ghost = textureLod(persistTex, cuvStable, 0.0).a;
     float burnBoost = 1.0 + degaussChaos * 4.5;
     // Burn-in stays at full intensity regardless of focus — phosphor
@@ -334,6 +408,11 @@ vec4 shade() {
     //    color. Heavy backlight makes the whole screen feel tinted; we want
     //    the glow to read as coming from the text, not from the panel.
     color += u_textColor.rgb * u_backlightAmount * 0.06;
+    if (glass > 0.0) {   // old phosphor never glows evenly
+        vec2 wide = here / 340.0;
+        float patchy = softNoise(wide) * 0.65 + softNoise(wide * 2.3 + 4.0) * 0.35;
+        color += u_textColor.rgb * glass * smoothstep(0.30, 0.75, patchy) * mix(0.020, 0.075, lit);
+    }
 
     // 5b) Glowing scan beam — a soft horizontal band that drifts down the
     //     screen, simulating the electron-gun refresh cycle. Below the band:
@@ -381,7 +460,7 @@ vec4 shade() {
                 alpha = step(ix, 0.14);
             }
             if (alpha > 0.0) {
-                color = mix(color, u_textColor.rgb * 1.10, alpha * blink * 0.88);
+                color = mix(color, u_cursorColor.rgb * 1.10, alpha * blink * 0.88);
             }
         } else if (u_cursorStyle < 0.5) {
             // Phosphor halo — only for block cursor (underline/beam are too
@@ -389,7 +468,7 @@ vec4 shade() {
             vec2 nearest = clamp(cuv, cMin, cMax);
             float d = length((cuv - nearest) * vec2(1.0, 0.65));
             float halo = exp(-d * 220.0);
-            color += u_textColor.rgb * halo * 0.55 * blink;
+            color += u_cursorColor.rgb * halo * 0.55 * blink;
         }
     }
 
@@ -402,6 +481,7 @@ vec4 shade() {
     float beamLum = clamp(max(color.r, max(color.g, color.b)), 0.0, 1.0);
     float scan = pow(0.5 + 0.5 * cos(linePhase), mix(1.5, 0.75, beamLum));
     color *= mix(1.0, scan, u_scanlineIntensity);
+    color *= mix(1.0, min(1.25, 1.0 / (1.0 - 0.43 * u_scanlineIntensity)), light);
 
     // 7) RGB aperture grille — visible vertical stripes at sub-pixel density.
     float colF = cuv.x * u_resolution.x / 2.0;
@@ -469,7 +549,7 @@ vec4 shade() {
 
     // 9) Vignette
     vec2 vc = cuv * 2.0 - 1.0;
-    float vig = 1.0 - dot(vc, vc) * (u_bezel > 0.5 ? 0.55 : 0.40) * (1.0 - 0.5 * light);
+    float vig = 1.0 - dot(vc, vc) * (u_bezel > 0.5 ? 0.55 : 0.40) * (1.0 - 0.75 * light);
     color *= clamp(vig, 0.0, 1.0);
 
     // 10) Film grain / noise — two layers:
@@ -508,6 +588,19 @@ vec4 shade() {
         color = mix(color, vec3(gray), desat);
     }
 
+    if (glass > 0.0) {   // in front of the picture, so it has no scanlines
+        vec2 window = uv * u_resolution / u_overscan / u_pixelScale;
+        float across = uv.x - 0.36, smudge = softNoise(vec2(window.x / 170.0 + window.y / 90.0, window.y / 60.0));
+        float edgeY = uv.y + across * across * 0.55;   // it follows the curve of the glass
+        float sheen = (exp(-sq(edgeY / 0.16)) + 0.55 * (1.0 - smoothstep(0.12, 0.25, edgeY)) * smoothstep(-0.10, 0.20, edgeY))
+                    * exp(-sq(across / 0.36)) * (0.65 + 0.35 * smudge);
+        float shining = max(room.r, max(room.g, room.b)) * 16.0;
+        // No dust among the words, where a speck would pass for a period.
+        float words = max(pool.r, max(pool.g, pool.b)), clearOf = 1.0 - smoothstep(0.002, 0.016, words);
+        color += vec3(0.80, 0.92, 1.0) * sheen * 0.055 * glass;
+        color += mix(u_textColor.rgb, vec3(1.0), 0.35) * dust(window) * glass * clearOf * (min(shining, 0.60) * 1.1 + sheen * 0.22);
+        color += (hash21(gl_FragCoord.xy) - 0.5) / 255.0;   // keeps these faint slopes from showing steps
+    }
     if (u_alarm > 0.0) {
         float lum = max(color.r, max(color.g, color.b));
         vec3 red = lum * mix(vec3(0.95, 0.08, 0.05), vec3(0.62, 0.03, 0.03), light);
