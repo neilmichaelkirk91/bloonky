@@ -17,11 +17,12 @@
 
 // Same numbers as Sources/Theme.swift, except where they've been retuned since.
 const THEMES = [
-  { name: 'Blue Phosphor', text: '#4488FF', back: '#000510',
+  // As it was in the first version: big Courier, moving, and no glass effect over it.
+  { name: 'Blue Phosphor', text: '#4488FF', back: '#000510', size: 30, motion: true,
     curvature: 0.20, scanlineIntensity: 0.50, scanlineWidth: 1.00, glowAmount: 0.55,
     flickerIntensity: 0.22, rgbMaskIntensity: 0.20, burnInAmount: 0.22, jitterAmount: 0.10,
     backlightAmount: 0.10, chromaticAberration: 0.30, noiseAmount: 0.28, halation: 0.55,
-    glowingLine: 0.18, horizontalSync: 0.10 },
+    glowingLine: 0.18, horizontalSync: 0.10, glass: 0 },
   // The preset saved in the Mac app's Preferences.
   { name: 'Ishimura', text: '#2FFF91', back: '#000000', font: 'Courier', size: 24, motion: true,
     curvature: 0.2, scanlineIntensity: 0.35, scanlineWidth: 1.955, glowAmount: 0.5,
@@ -98,6 +99,8 @@ const FAVORITES = ['FEZ', 'Nostromo', 'LIGHTHOUSE'];
 for (const theme of THEMES) {
   theme.glass ??= theme.name === 'Manuscript' ? 0 : 0.5;
   theme.tape ??= 0;
+  theme.font ??= 'Courier';   // every theme has a font: Courier for CRTs, Garamond for Manuscript
+  theme.size ??= 20;
   // A theme can switch Motion on, but not for someone whose computer is set to reduce it.
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) delete theme.motion;
 }
@@ -1015,10 +1018,10 @@ let presets = [];
 // Themes that have changed name since someone may have saved them.
 const RENAMED = { 'Neil Alien': 'Ishimura' };
 function loadPresets() {
-  const list = stored(PRESET_KEY);
+  const list = stored(PRESET_KEY), { font, size, motion, ...plain } = THEMES[0];   // to fill any gaps
   presets = (Array.isArray(list) ? list : []).filter(p => p && typeof p.name === 'string' && p.name).map(p => {
-    const look = { ...THEMES[0], glass: p.from === 'Manuscript' ? 0 : 0.5 };
-    for (const key in look) if (typeof p[key] === typeof look[key]) look[key] = p[key];
+    const book = p.from === 'Manuscript', look = { ...plain, glass: book ? 0 : 0.5, font: book ? 'Garamond' : 'Courier', size: book ? 26 : 20 };
+    for (const key in plain) if (typeof p[key] === typeof look[key]) look[key] = p[key];
     for (const key of ['text', 'back']) if (!/^#[0-9a-f]{6}$/i.test(look[key])) look[key] = THEMES[0][key];
     if (FONTS.some(f => f.name === p.font) && p.size >= 12 && p.size <= 48) Object.assign(look, { font: p.font, size: p.size });
     if (/^#[0-9a-f]{6}$/i.test(p.cursor)) look.cursor = p.cursor;
@@ -1035,20 +1038,36 @@ const isBook = theme => theme.name === 'Manuscript' || theme.from === 'Manuscrip
 const standsAlone = theme => isBook(theme) && theme.name !== 'Manuscript';
 const isMine = name => presets.some(p => p.name === name);
 
-// Some themes bring their own font, size, centering, margins or motion. These are what to go back to.
+// Some themes bring their own centering, margins or motion. These are what to go back to.
 const usual = {};
 function rememberUsual() {
-  const old = settings.theme, now = { font: settings.font.name, size: settings.size };
-  if (!old.font || old.font !== now.font || old.size !== now.size) Object.assign(usual, now);
+  const old = settings.theme;
   for (const key of ['centered', 'margin', 'motion']) if (!(key in old) || old[key] !== settings[key]) usual[key] = settings[key];
 }
 function wear(name) {
   rememberUsual();
   settings.theme = themed(name);
-  const theme = settings.theme, from = theme.font ? theme : usual.font ? usual : { font: FONTS[0].name, size: FONTS[0].size };
+  const theme = settings.theme;
   for (const key of ['centered', 'margin', 'motion']) settings[key] = [theme, usual, settings].find(from => key in from)[key];   // an unset margin is null, and counts
-  const font = FONTS.find(f => f.name === from.font);
-  if (font && (font !== settings.font || from.size !== settings.size)) pickFont(font, from.size); else restyle();
+  themeFont();
+}
+/** Put on the font and size that go with the current theme. */
+function themeFont() {
+  const { font, size } = settings.theme, same = settings.font.name === font;
+  settings.font = FONTS.find(f => f.name === font); settings.size = size;
+  restyle();
+  // The first time a font is used it may still be loading.
+  if (!same) document.fonts.load(fontCSS(settings.font, size)).catch(() => {}).then(restyle);
+}
+/** Change the font or size. It's kept with the current theme; the others have their own. */
+function pickFont(font, size) {
+  const { theme, tweaks } = settings, made = everyTheme().find(t => t.name === theme.name) || theme;
+  size ??= font.name === made.font ? made.size : font.size;
+  const { font: a, size: b, ...rest } = tweaks[theme.name] || {};
+  if (font.name !== made.font || size !== made.size) Object.assign(rest, { font: font.name, size });
+  if (Object.keys(rest).length) tweaks[theme.name] = rest; else delete tweaks[theme.name];
+  Object.assign(theme, { font: font.name, size });
+  themeFont();
 }
 /** From CRTs to Manuscript or back, to whichever was on last. */
 function switchType() {
@@ -1070,7 +1089,7 @@ function pickScheme(to) {
   if (to.from) { wear(to.name); return; }
   settings.scheme = to.day ? to.name : '';
   if (standsAlone(settings.theme)) { wear('Manuscript'); return; }
-  settings.theme = themed('Manuscript');   // the font and size stay as they are
+  settings.theme = themed('Manuscript');
   restyle();
 }
 
@@ -1104,6 +1123,8 @@ const colorKey = name => name === 'Manuscript' && settings.scheme ? `Manuscript 
 function themed(name) {
   const made = everyTheme().find(t => t.name === name) || THEMES[0], theme = { ...made, degrade: made.degrade ?? 0.5 }, tweaks = settings.tweaks[made.name] || {};
   for (const [, key, low, high] of SLIDERS) if (Number.isFinite(tweaks[key])) theme[key] = clamp(tweaks[key], low, high);
+  if (FONTS.some(f => f.name === tweaks.font)) theme.font = tweaks.font;
+  if (tweaks.size >= 12 && tweaks.size <= 48) theme.size = Number(tweaks.size);
   const scheme = made.name === 'Manuscript' && SCHEMES.find(s => s.name === settings.scheme), colors = settings.tweaks[colorKey(made.name)] || {};
   if (scheme) [theme.back, theme.text, theme.cursor] = scheme[settings.night ? 'night' : 'day'];
   for (const key of ['text', 'back']) if (/^#[0-9a-f]{6}$/i.test(colors[key])) theme[key] = colors[key];
@@ -1176,14 +1197,19 @@ function restore() {
   if (look.lastOf && typeof look.lastOf === 'object') settings.lastOf = look.lastOf;
   settings.theme = themed(look.theme);
   if (look.usual && typeof look.usual === 'object') {
-    const { font, size, centered, margin } = look.usual;
-    if (FONTS.some(f => f.name === font) && size >= 12 && size <= 48) Object.assign(usual, { font, size });
+    const { centered, margin } = look.usual;
     if (typeof centered === 'boolean') usual.centered = centered;
     if (typeof look.usual.motion === 'boolean') usual.motion = look.usual.motion;
     if (margin === null || Number.isFinite(margin)) usual.margin = margin;
   }
-  settings.font = FONTS.find(f => f.name === look.font) || settings.font;
-  settings.size = clamp(Number(look.size) || settings.font.size, 12, 48);
+  // Fonts used to follow people from theme to theme. Keep one that was picked on
+  // purpose; a book font on a CRT, or the other way round, had only been carried along.
+  const { theme } = settings, theirs = FONTS.find(f => f.name === look.font);
+  if (theirs && theirs.name !== theme.font && !!theirs.book === isBook(theme)) {
+    Object.assign(theme, { font: theirs.name, size: clamp(Number(look.size) || theirs.size, 12, 48) });
+    settings.tweaks[theme.name] = { ...settings.tweaks[theme.name], font: theme.font, size: theme.size };
+  }
+  settings.font = FONTS.find(f => f.name === theme.font); settings.size = theme.size;
   for (const key of ['centered', 'typewriter', 'motion', 'frame', 'focus', 'sounds', 'readout'])
     if (typeof look[key] === 'boolean') settings[key] = look[key];
   if (Number.isFinite(look.margin)) settings.margin = clamp(look.margin, 0, 30);
@@ -1565,13 +1591,6 @@ let sureUntil = 0;   // deleting takes two presses
 const UNITS = { time: 'MINUTES', words: 'WORDS', characters: 'CHARACTERS' };
 const GOALS = { time: 'TIME', words: 'WORDS', characters: 'CHARACTERS', none: 'NONE, JUST A CLOCK' };
 
-function pickFont(font, size = font.size) {
-  settings.font = font; settings.size = size;
-  restyle();
-  // The first time a font is used it may still be loading.
-  document.fonts.load(fontCSS(font, size)).catch(() => {}).then(restyle);
-}
-
 /** The running session in two parts, such as ['04:53 LEFT', '15 WORDS']. */
 const progress = () => session ? session.readout(clock()).split('  ') : ['', ''];
 
@@ -1592,7 +1611,7 @@ const menu = new Menu({
     go('MODE', 'session', 'A timer, a goal, or No Stopping mode.'),
     go('WRITING', 'writing', 'Your pages, your stats, and a copy to keep.'),
     go('VIBE', 'vibe', 'How it looks and sounds.'),
-    go('LAYOUT', 'layout', 'Font, size, margins, focus and typewriter.'),
+    go('LAYOUT', 'layout', 'Text size, margins, focus and typewriter.'),
     ...(document.fullscreenEnabled ? [{ label: 'FULL SCREEN', help: 'Fill the whole display.', value: () => document.fullscreenElement ? 'ON' : 'OFF',
       press: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); } }] : []),
   ] }),
@@ -1605,7 +1624,7 @@ const menu = new Menu({
   ] }),
 
   vibe: () => ({ title: 'VIBE', back: 'main', rows: [
-    go('LOOK', 'look', 'CRT or manuscript, colors and the picture.'),
+    go('LOOK', 'look', 'CRT or manuscript, font, colors and picture.'),
     go('SOUND', 'sound', 'Typing sounds and how loud they are.'),
   ] }),
 
@@ -1671,6 +1690,7 @@ const menu = new Menu({
       { label: 'THEME', value: () => settings.theme.name.toUpperCase(), help: isMine(settings.theme.name) ? 'One of yours.' : 'Each one is a different old monitor.',
         nudge: by => wear(cycle(everyTheme().filter(t => !isBook(t)).map(t => t.name), settings.theme.name, by)) },
     ]),
+    { label: 'FONT', value: () => settings.font.name.toUpperCase(), help: 'Each look has its own. The menu follows along.', nudge: by => pickFont(cycle(FONTS, settings.font, by)) },
     go('COLORS', 'colors', 'Adjust the text and the background.'),
     go('PICTURE', 'picture', 'Fine-tune the glow, scanlines and the rest.'),
     onOff('MOTION', 'motion', 'Flicker, jitter and the moving scan beam.'),
@@ -1688,8 +1708,7 @@ const menu = new Menu({
   ] }),
 
   layout: () => ({ title: 'LAYOUT', back: 'main', rows: [
-    { label: 'FONT', value: () => settings.font.name.toUpperCase(), help: 'The menu follows along.', nudge: by => pickFont(cycle(FONTS, settings.font, by)) },
-    { label: 'TEXT SIZE', value: () => String(settings.size), help: 'How big your writing is.', nudge: by => { settings.size = clamp(settings.size + by * 2, 12, 48); restyle(); } },
+    { label: 'TEXT SIZE', value: () => String(settings.size), help: 'How big your writing is in this look.', nudge: by => pickFont(settings.font, clamp(settings.size + by * 2, 12, 48)) },
     { label: 'SIDE MARGINS', value: () => sideMargin() ? `${sideMargin()} ${sideMargin() === 1 ? 'INCH' : 'INCHES'}` : 'AUTOMATIC',
       help: mostMargin() < 0.5 ? 'This window is too narrow for margins.' : touch ? 'Space on each side of your writing.' : 'Space on each side. Left and right, or type a number.',
       nudge: by => { settings.margin = clamp(sideMargin() + by * 0.5, 0, mostMargin()); restyle(); },
@@ -1734,8 +1753,8 @@ const menu = new Menu({
           if (key === 'degrade') age(theme);
         },
       })),
-      { label: 'RESET THIS THEME', value: () => theme.name.toUpperCase(), help: 'Put its sliders and colors back how they started.', off: !tweaks[theme.name] && !tweaks[colorKey(theme.name)],
-        press: () => { delete tweaks[theme.name]; delete tweaks[colorKey(theme.name)]; settings.theme = themed(theme.name); restyle(); } },
+      { label: 'RESET THIS THEME', value: () => theme.name.toUpperCase(), help: 'Its colors, sliders and font go back to how they started.', off: !tweaks[theme.name] && !tweaks[colorKey(theme.name)],
+        press: () => { delete tweaks[theme.name]; delete tweaks[colorKey(theme.name)]; settings.theme = themed(theme.name); themeFont(); } },
       { label: 'DEGAUSS', help: 'Give the tube a good thump.', press: () => { menu.close(); degaussAt = clock(); Sounds.degauss(); } },
     ] };
   },
