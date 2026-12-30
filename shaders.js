@@ -352,7 +352,7 @@ vec4 shade() {
         vec2 off = max(abs(here - u_fresh[i].xy) - vec2(u_fresh[i].z, u_freshHeight * 0.3), 0.0) / (u_freshHeight * 0.3);
         heat = max(heat, u_fresh[i].w * exp(-dot(off, off)));
     }
-    heat *= glass;
+    heat *= 1.0 - light;
     vec3 above = abs(base - u_backgroundColor.rgb), full = abs(u_textColor.rgb - u_backgroundColor.rgb);
     float inked = min(1.0, (above.r + above.g + above.b) / max(full.r + full.g + full.b, 0.05));
     base = mix(base, mix(u_textColor.rgb, vec3(1.0), 0.75) * 1.2, inked * heat * 0.85);

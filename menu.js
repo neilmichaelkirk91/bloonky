@@ -182,7 +182,7 @@ class Menu {
     c.restore();
     const near = view.width * 0.012, edge = view.width * 0.02 - view.bulge;
     // Beside the writing, it slims down a little if that saves covering any.
-    const spare = beside && textWidth ? Math.max(view.width * 0.31, view.width - edge * 2 - near - textWidth) : Infinity;
+    const spare = beside && textWidth ? Math.max(view.width * 0.28, view.width - edge * 2 - near - textWidth) : Infinity;
     const w = Math.min(view.width * (beside ? 0.38 : 0.92), 640, spare), pad = Math.min(26, w * 0.05);
     let size = Math.min(26, 12.8 / ratio, (w - pad * 2) / COLUMNS / ratio);
     const available = view.height * 0.94, spacing = touch ? 2.3 : 1.55, extra = 5.6;   // title, help and margins, in rows

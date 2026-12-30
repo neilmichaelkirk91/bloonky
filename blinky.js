@@ -81,6 +81,9 @@ const THEMES = [
     glowingLine: 0.00, horizontalSync: 0.00 },
 ];
 
+// How much the glass itself shows. 0.5 is the strength it was designed at.
+for (const theme of THEMES) theme.glass = theme.name === 'Manuscript' ? 0 : 0.5;
+
 // The Picture menu: label, setting, lowest, highest, what it does.
 const SLIDERS = [
   ['GLOW', 'glowAmount', 0, 1, 'The bright haze hugging each letter.'],
@@ -88,6 +91,7 @@ const SLIDERS = [
   ['BACKLIGHT', 'backlightAmount', 0, 1, 'A faint light over the whole screen.'],
   ['SCANLINES', 'scanlineIntensity', 0, 1, 'How dark the lines across the screen are.'],
   ['CURVE', 'curvature', 0, 0.4, 'How rounded the glass is.'],
+  ['GLASS', 'glass', 0, 1, 'Dust, a reflection, and light from your words.'],
   ['GRAIN', 'noiseAmount', 0, 1, 'Dust and static in the picture.'],
   ['FLICKER', 'flickerIntensity', 0, 1, 'Unsteady power. Needs Motion switched on.'],
   ['JITTER', 'jitterAmount', 0, 1, 'Lines slipping sideways. Needs Motion switched on.'],
@@ -618,18 +622,23 @@ let shownScroll = 0;        // where the page was scrolled to in the last pictur
 let pulse = 0, lastPulse = 0;   // the red pulse in Break Through: how far through it is, in beats
 let bend = null;            // how curved the picture is right now
 let fresh = [];             // letters just typed, still hot: { at, born }
-let warming = { name: null, from: 0, low: 1 };   // the menu on screen, and when it began to come up
+let warming = { name: null, from: -9 };   // the menu on screen, and when it began to come up
+let lighting = { row: null, from: -9 };   // the same for the row that's selected
 let notice = null;          // { text, until } shown on the status line
 let hinting = true;         // the status line shows everything, not just the count
 const clock = () => performance.now() / 1000;
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 /** How curved the picture should be. A menu off to the side would look lopsided, so
-    the curve eases off while one is open, except when it's the curve being changed. */
+    the curve eases off while one is open. Not in the Picture menu, where it's one of
+    the settings, and never once someone has picked a curve of their own. */
 const properBend = () => {
-  const row = menu.name === 'picture' && menu.screen.rows[menu.at];
-  return settings.theme.curvature * (menu.open && !(row && row.label === 'CURVE') ? 0.2 : 1);
+  const { theme, tweaks } = settings, made = THEMES.find(t => t.name === theme.from);
+  const picked = Number.isFinite((tweaks[theme.name] || {}).curvature) || (made && made.curvature !== theme.curvature);
+  return theme.curvature * (menu.open && menu.name !== 'picture' && !picked ? 0.2 : 1);
 };
+/** Light pages have no dark for the glass to show up against. The same sum as in the shader. */
+const glassShows = () => { const [r, g, b] = rgba(settings.theme.back); return r * 0.299 + g * 0.587 + b * 0.114 < 0.65; };
 const HOT = 0.55, FRESH = 8;   // seconds a new letter takes to settle, and how many at once
 
 const shown = () => started ? ink.value : WELCOME;
@@ -653,11 +662,18 @@ function heat(old, next) {
 /** Where those letters are now, for the shader. */
 function hotSpots(now) {
   const spots = new Float32Array(FRESH * 4);
+  if (isBook(settings.theme)) return spots;   // ink doesn't glow
   fresh = fresh.filter(f => now - f.born < HOT && f.at < page.text.length);
   fresh.forEach(({ at, born }, i) => {
     const { line, x, y } = page.caret(at), half = (page.xOf(page.lines[line], at + 1) - x) / 2;
     spots.set([x + half, y + page.lineHeight / 2, half, (1 - (now - born) / HOT) ** 2], i * 4);
   });
+  // Moving through a menu lights up each row in the same way, more gently.
+  const age = (now - lighting.from) / 0.4, b = menu.box;
+  if (menu.open && b && age < 1) {
+    const n = menu.at - menu.top;
+    if (n >= 0 && n < b.count) spots.set([b.x + b.w / 2, b.rowsY + (n + 0.5) * b.rowH, b.w / 2 - b.pad, 0.6 * (1 - age) ** 2], (FRESH - 1) * 4);
+  }
   return spots;
 }
 
@@ -741,8 +757,9 @@ function tick() {
   // who ask for less motion the curve just switches; the menu only fades, so it stays.
   const proper = properBend(), passed = Math.min(0.1, now - lastPulse);
   if (bend === null || calm.matches || Math.abs(proper - bend) < 0.0005) bend = proper; else bend += (proper - bend) * (1 - Math.exp(-passed * 12));
-  if (menu.name !== warming.name) warming = { name: menu.name, from: now, low: !menu.open || isBook(settings.theme) ? 1 : warming.name ? 0.5 : 0 };
-  const warm = Math.min(1, warming.low + (now - warming.from) / 0.45), moving = bend !== proper || warm < 1;
+  if (menu.name !== warming.name) { warming = { name: menu.name, from: now }; lighting = { row: menu.at, from: -9 }; }
+  if (menu.at !== lighting.row) lighting = { row: menu.at, from: now };
+  const warm = menu.open ? Math.min(1, (now - warming.from) / 0.45) : 1, moving = bend !== proper || warm < 1;
 
   // Typing shows at once; everything else waits for the next film frame.
   const filmFrame = Math.floor(now * FPS);
@@ -785,7 +802,7 @@ function tick() {
     jitterAmount: still ? 0 : t.jitterAmount,
     glowingLine: still ? 0 : t.glowingLine,
     horizontalSync: still ? 0 : t.horizontalSync,
-    bend, glass: isBook(t) ? 0 : 1 - Math.min(1, off * 5),
+    bend, glass: t.glass * 2 * (1 - Math.min(1, off * 5)),
     'fresh[0]': hotSpots(now), freshHeight: page.lineHeight,
     menuWarm: warm, menuRect: menu.box ? [menu.box.x / page.width, menu.box.y / page.height, menu.box.w / page.width, menu.box.h / page.height] : [0, 0, 0, 0],
     alarm, drift: still ? 0 : alarm * 0.004,
@@ -965,7 +982,7 @@ let presets = [];
 function loadPresets() {
   const list = stored(PRESET_KEY);
   presets = (Array.isArray(list) ? list : []).filter(p => p && typeof p.name === 'string' && p.name).map(p => {
-    const look = { ...THEMES[0] };
+    const look = { ...THEMES[0], glass: p.from === 'Manuscript' ? 0 : 0.5 };
     for (const key in look) if (typeof p[key] === typeof look[key]) look[key] = p[key];
     for (const key of ['text', 'back']) if (!/^#[0-9a-f]{6}$/i.test(look[key])) look[key] = THEMES[0][key];
     if (FONTS.some(f => f.name === p.font) && p.size >= 12 && p.size <= 48) Object.assign(look, { font: p.font, size: p.size });
@@ -1597,7 +1614,7 @@ const menu = new Menu({
     const { theme, tweaks } = settings;
     return { title: `PICTURE: ${theme.name.toUpperCase()}`, back: 'look', rows: [
       ...SLIDERS.map(([label, key, low, high, help]) => ({
-        label, help, level: () => (theme[key] - low) / (high - low),
+        label, help, off: key === 'glass' && !glassShows(), level: () => (theme[key] - low) / (high - low),
         setLevel: v => {
           tweak(key, Number((low + v * (high - low)).toFixed(3)));
           if (key === 'curvature') resize();
