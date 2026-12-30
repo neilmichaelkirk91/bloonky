@@ -1,0 +1,284 @@
+// The on-screen menu. It is drawn onto the same flat picture as the writing, so
+// it goes through the tube with everything else: same glow, scanlines and curve.
+//
+// It works from lists of plain rows and knows nothing about what they do:
+//   { label, value(), help, press(), nudge(-1 | 1), level(), setLevel(0..1), paint(0..1), digits(text), note, off, opens, type(letter | null) }
+// where paint gives a slider's bar its own colors, opens means it leads to another
+// screen, and type takes letters for a name (null for Backspace).
+
+class Menu {
+  /** screens: name → () => { title, back, rows, start, aside }, where start is the row
+      to begin on and aside says whether to keep clear of the writing
+      changed(): something needs redrawing. closed(): hand the keyboard back.
+      say(text): for screen readers. */
+  constructor(screens, { changed, closed, say }) {
+    this.screens = screens;
+    this.changed = changed; this.closed = closed; this.say = say;
+    this.name = null;
+    this.at = 0; this.top = 0;
+    this.remembered = {};   // which row each screen was left on
+    this.typed = '';
+    this.box = null;
+    this.aside = true;      // out of the way of the writing, or front and center
+  }
+  get open() { return this.name !== null; }
+  get screen() { return this.screens[this.name](); }
+
+  show(name) {
+    if (this.name) this.remembered[this.name] = this.at;
+    this.name = name;
+    this.typed = '';
+    this.top = 0;
+    const { rows, start = 0, aside = this.aside } = this.screen;   // the rest stay where they were opened from
+    this.aside = aside;
+    this.at = Math.min(this.remembered[name] ?? start, rows.length - 1);
+    if (!this.usable(rows[this.at])) this.at = Math.max(0, rows.findIndex(r => this.usable(r)));
+    this.speak(true);
+    this.changed();
+  }
+  close() {
+    if (!this.open) return;
+    this.name = null; this.remembered = {}; this.box = null; this.typed = '';
+    this.changed(); this.closed();
+  }
+  back() {
+    const { back } = this.screen;
+    if (back) this.show(back); else this.close();
+  }
+
+  usable(row) { return !!row && !row.note && !row.off; }
+  move(step) {
+    const { rows } = this.screen;
+    this.typed = '';
+    let to = this.at;
+    do to = (to + step + rows.length) % rows.length; while (!this.usable(rows[to]) && to !== this.at);
+    this.at = to;
+    this.speak(); this.changed();
+  }
+  speak(title) {
+    const { title: name, rows } = this.screen, row = rows[this.at];
+    if (row) this.say([title && name, row.label, row.value && row.value(), row.level && `${Math.round(row.level() * 100)}`, row.help].filter(Boolean).join('. '));
+  }
+
+  /** Left and right: change a setting, or step in and out of screens. */
+  nudge(row, step, repeat) {
+    if (row.level) row.setLevel(Math.max(0, Math.min(1, Math.round((row.level() + step * 0.05) * 20) / 20)));
+    else if (row.nudge) row.nudge(step);
+    else {   // holding the key down shouldn't race through several screens
+      if (repeat) return;
+      if (step > 0 && row.opens) this.press(row);
+      if (step < 0 && this.screen.back) this.back();
+      return;
+    }
+    this.after();
+  }
+  press(row) {
+    const name = this.name;
+    if (row.press) row.press();
+    else if (row.nudge) row.nudge(1);
+    else return;
+    if (this.name === name) this.after();   // a new screen has already introduced itself
+  }
+  after() {
+    this.changed();
+    if (!this.open) return;
+    const { rows } = this.screen;   // rows can come and go when something changes
+    this.at = Math.min(this.at, rows.length - 1);
+    if (!this.usable(rows[this.at])) this.at = Math.max(0, rows.findIndex(r => this.usable(r)));
+    this.speak();
+  }
+
+  /** Returns true if the key was used. */
+  key(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;
+    const row = this.screen.rows[this.at];
+    if (row && row.type && (e.key.length === 1 || e.key === 'Backspace')) {
+      row.type(e.key.length === 1 ? e.key : null);
+      this.after();
+      return true;
+    }
+    if (/^\d$/.test(e.key) && row && row.digits) {
+      this.typed = (this.typed + e.key).slice(-6);
+      row.digits(Number(this.typed));
+      this.after();
+      return true;
+    }
+    this.typed = '';
+    switch (e.key) {
+      case 'ArrowUp': this.move(-1); break;
+      case 'ArrowDown': this.move(1); break;
+      case 'Tab': this.move(e.shiftKey ? -1 : 1); break;
+      case 'ArrowLeft': if (row) this.nudge(row, -1, e.repeat); break;
+      case 'ArrowRight': if (row) this.nudge(row, 1, e.repeat); break;
+      case 'Enter': case ' ': if (row && !e.repeat) this.press(row); break;
+      case 'Escape': if (!e.repeat) this.back(); break;
+      case 'Backspace': if (!e.repeat && this.screen.back) this.back(); break;
+      default: return e.key.length === 1;   // letters go nowhere while the menu is up
+    }
+    return true;
+  }
+
+  // ---- Mouse and touch. Points are in the flat picture. ----
+
+  rowAt(x, y) {
+    const b = this.box;
+    if (!b || x < b.x || x > b.x + b.w) return -1;
+    const n = Math.floor((y - b.rowsY) / b.rowH);
+    return n >= 0 && n < b.count ? this.top + n : -1;
+  }
+  inside(x, y) { const b = this.box; return !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; }
+  hover(x, y) {
+    const n = this.rowAt(x, y);
+    if (n < 0 || n === this.at || !this.usable(this.screen.rows[n])) return;
+    this.at = n; this.typed = '';
+    this.changed();
+  }
+  /** Returns true if this started dragging a slider. */
+  down(x, y) {
+    if (!this.inside(x, y)) { this.close(); return false; }
+    if (y < this.box.rowsY) { this.back(); return false; }
+    const n = this.rowAt(x, y), row = this.screen.rows[n];
+    if (n < 0 || !this.usable(row)) return false;
+    this.at = n; this.typed = '';
+    if (row.level) {   // the name only selects the row; the bar sets it
+      if (this.onTrack(x)) { this.drag(x); return true; }
+      this.speak(); this.changed();
+      return false;
+    }
+    if (row.nudge && !row.press) this.nudge(row, x > this.box.valueX && x < this.box.valueX + this.box.valueW * 0.3 ? -1 : 1);
+    else this.press(row);
+    return false;
+  }
+  onTrack(x) { return x > this.box.trackX - this.box.rowH / 2; }
+  drag(x) {
+    const row = this.screen.rows[this.at], b = this.box;
+    if (!row || !row.level) return;
+    row.setLevel(Math.max(0, Math.min(1, Math.round((x - b.trackX) / b.trackW * 100) / 100)));
+    this.changed();
+  }
+  wheel(step) {
+    const { rows } = this.screen, most = Math.max(0, rows.length - (this.box ? this.box.count : rows.length));
+    const top = Math.max(0, Math.min(most, this.top + step));
+    if (top === this.top) return;
+    this.top = top;
+    this.at = Math.max(top, Math.min(top + this.box.count - 1, this.at));
+    if (!this.usable(rows[this.at])) this.at = Math.max(0, rows.findIndex((r, i) => i >= top && this.usable(r)));
+    this.changed();
+  }
+
+  // ---- Drawing ----
+
+  /** Works out the menu's size and place. cssFor(size): the writing font at a size.
+      `view`: the visible middle of the picture, { x, y, width, height, bulge }.
+      Returns the clear space left for the writing, or null if there isn't enough. */
+  place(c, view, cssFor, touch) {
+    const { rows } = this.screen, COLUMNS = 40;
+    const beside = this.aside && view.width >= 1000;   // at the left, or else along the bottom
+    c.save();
+    c.font = cssFor(100);
+    const ratio = c.measureText('ABCDEFGHIJKLMNOPQRSTUVWXYZ').width / 2600;   // an average capital
+    c.restore();
+    const w = Math.min(view.width * (beside ? 0.38 : 0.92), 640), pad = Math.min(26, w * 0.05);
+    let size = Math.min(26, 12.8 / ratio, (w - pad * 2) / COLUMNS / ratio);
+    const available = view.height * 0.94, spacing = touch ? 2.3 : 1.55, extra = 5.6;   // title, help and margins, in rows
+    size = Math.max(9, Math.min(size, Math.max(size * 0.72, available / ((rows.length + extra * 0.8) * spacing))));
+    const cell = size * ratio, rowH = Math.round(Math.max(size * spacing, touch ? 34 : 0));
+    const head = size * 2.6, foot = size * 3.6;
+    const count = Math.max(1, Math.min(rows.length, Math.floor((available - head - foot) / rowH)));
+    if (this.at < this.top) this.top = this.at;
+    if (this.at >= this.top + count) this.top = this.at - count + 1;
+    this.top = Math.max(0, Math.min(this.top, rows.length - count));
+    const h = head + count * rowH + foot;
+    const gap = view.width * 0.03, under = view.height - h - gap * 2, below = this.aside && !beside && under >= 150;
+    const x = Math.round(beside ? view.x + gap - view.bulge : view.x + (view.width - w) / 2);
+    const y = Math.round(below ? view.y + view.height - h - gap : view.y + (view.height - h) / 2);
+    const valueW = Math.min(cell * 22, w * 0.56), right = x + w - pad;
+    const trackW = cell * 13;
+    this.box = { x, y, w, h, rowsY: y + head, rowH, count, valueX: right - valueW, valueW, trackX: right - cell * 4 - trackW, trackW, size, cell, pad, head, foot, right };
+    if (beside) return { x: x + w + gap, y: view.y, width: view.width - w - gap * 3 + view.bulge * 2, height: view.height };
+    return below ? { x: view.x, y: view.y + gap, width: view.width, height: under } : null;
+  }
+
+  draw(c, view, colors, cssFor, touch) {
+    this.place(c, view, cssFor, touch);
+    const { title, back, rows } = this.screen;
+    const { x, y, w, h, rowH, count, valueW, trackW, size, cell, pad, head, foot, right } = this.box;
+    c.save();
+
+    const { text, back: paper } = colors, line = Math.max(1.5, size / 12);
+    c.fillStyle = paper; c.globalAlpha = 0.9; c.fillRect(x, y, w, h); c.globalAlpha = 1;
+    c.strokeStyle = c.fillStyle = text; c.lineWidth = line;
+    c.strokeRect(x, y, w, h);
+    c.beginPath(); c.moveTo(x, y + head - size * 0.5); c.lineTo(x + w, y + head - size * 0.5);
+    c.moveTo(x, y + h - foot + size * 0.5); c.lineTo(x + w, y + h - foot + size * 0.5); c.stroke();
+
+    c.font = cssFor(size);
+    c.textBaseline = 'middle';
+    const fit = (string, width) => {
+      if (c.measureText(string).width <= width) return string;
+      while (string && c.measureText(string + '...').width > width) string = string.slice(0, -1);
+      return string.trimEnd() + '...';
+    };
+    const middle = y + (head - size * 0.5) / 2;
+    c.textAlign = 'right';
+    const way = touch ? (back ? '< BACK' : 'CLOSE') : (back ? 'ESC: BACK' : 'ESC: CLOSE');
+    c.globalAlpha = 0.6; c.fillText(way, right, middle); c.globalAlpha = 1;
+    c.textAlign = 'left';
+    c.fillText(fit(title, w - pad * 2 - c.measureText(way).width - cell), x + pad, middle);
+
+    for (let i = 0; i < count; i++) {
+      const row = rows[this.top + i], top = this.box.rowsY + i * rowH, mid = top + rowH / 2;
+      const chosen = this.top + i === this.at && this.usable(row);
+      c.fillStyle = text;
+      c.globalAlpha = row.off ? 0.35 : 1;
+      if (chosen) {   // a dim bar: a bright one's glow would drown the words on it
+        c.globalAlpha = 0.14; c.fillRect(x + pad * 0.5, top + 1, w - pad, rowH - 2); c.globalAlpha = 1;
+        c.fillRect(x + pad * 0.5, top + 1, line * 2, rowH - 2);
+      }
+      let room = w - pad * 2;
+      if (row.level) {
+        const { trackX } = this.box, level = row.level(), cells = 13, on = Math.round(level * cells);
+        for (let k = 0; k < cells; k++) {
+          let s = size * (k < on ? 0.62 : 0.16);
+          if (row.paint) {   // the whole range shows, and the tallest block is where you are
+            c.fillStyle = row.paint(k / (cells - 1));
+            s = size * (k === Math.round(level * (cells - 1)) ? 1.15 : 0.45);
+          }
+          c.fillRect(trackX + k * cell + cell * 0.1, mid - s / 2, cell * 0.8, s);
+          if (s > size) c.strokeRect(trackX + k * cell + cell * 0.1, mid - s / 2, cell * 0.8, s);   // or it could match the page and vanish
+        }
+        c.fillStyle = text;
+        c.textAlign = 'right';
+        c.fillText(String(Math.round(level * 100)), right, mid);
+        room -= trackW + cell * 5;
+      } else if (row.value) {
+        let value = fit(row.value(), valueW);
+        c.textAlign = 'right';
+        if (row.nudge && !row.press && chosen) value = `< ${fit(row.value(), valueW - cell * 4)} >`;
+        c.fillText(value, right, mid);
+        room -= c.measureText(value).width + cell;
+      }
+      c.textAlign = 'left';
+      c.fillText(fit(row.label, room), x + pad, mid);
+      c.globalAlpha = 1;
+    }
+    // Little arrows when there's more above or below.
+    c.fillStyle = text;
+    const arrow = (cy, up) => {
+      const s = size * 0.3, cx = x + w / 2;
+      c.beginPath(); c.moveTo(cx - s, cy + (up ? s : -s) / 2); c.lineTo(cx + s, cy + (up ? s : -s) / 2); c.lineTo(cx, cy - (up ? s : -s) / 2); c.fill();
+    };
+    if (this.top > 0) arrow(this.box.rowsY - size * 0.22, true);
+    if (this.top + count < rows.length) arrow(y + h - foot + size * 0.22, false);
+
+    const row = rows[this.at], help = (row && row.help) || '';
+    c.globalAlpha = 0.75;
+    const lines = [''];
+    for (const word of help.split(' ')) {
+      const longer = (lines[lines.length - 1] + ' ' + word).trim();
+      if (c.measureText(longer).width > w - pad * 2) lines.push(word); else lines[lines.length - 1] = longer;
+    }
+    lines.slice(0, 2).forEach((l, i) => c.fillText(l, x + pad, y + h - foot + size * (1.45 + i * 1.25)));
+    c.restore();
+  }
+}

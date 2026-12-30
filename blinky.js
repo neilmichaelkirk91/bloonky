@@ -6,6 +6,9 @@
 //   • `Page` works out where every character goes and draws the text, flat, onto
 //     an off-screen canvas.
 //   • `Tube` puts that flat picture through the CRT effects with WebGL2.
+//   • The menu (menu.js) and the status line are drawn onto the same flat
+//     picture, so they glow and curve along with the writing.
+//   • session.js has the rules for timers, goals and Break Through mode.
 
 (() => {
 'use strict';
@@ -20,7 +23,7 @@ const THEMES = [
     backlightAmount: 0.10, chromaticAberration: 0.30, noiseAmount: 0.28, halation: 0.55,
     glowingLine: 0.18, horizontalSync: 0.10 },
   // The preset saved in the Mac app's Preferences.
-  { name: 'Neil Alien', text: '#2FFF91', back: '#000000', font: 'Courier', size: 30,
+  { name: 'Neil Alien', text: '#2FFF91', back: '#000000', font: 'Courier', size: 20,
     curvature: 0.078, scanlineIntensity: 0.46, scanlineWidth: 1.955, glowAmount: 0.524,
     flickerIntensity: 0.666, rgbMaskIntensity: 0.302, burnInAmount: 0.416, jitterAmount: 0.484,
     backlightAmount: 0.658, chromaticAberration: 0.842, noiseAmount: 0.779, halation: 0.667,
@@ -45,14 +48,79 @@ const THEMES = [
     flickerIntensity: 0.12, rgbMaskIntensity: 0.15, burnInAmount: 0.12, jitterAmount: 0.06,
     backlightAmount: 0.05, chromaticAberration: 0.15, noiseAmount: 0.20, halation: 0.30,
     glowingLine: 0.10, horizontalSync: 0.06 },
+  { name: 'Green Phosphor', text: '#33FF33', back: '#0a0a0a',
+    curvature: 0.22, scanlineIntensity: 0.55, scanlineWidth: 1.00, glowAmount: 0.55,
+    flickerIntensity: 0.24, rgbMaskIntensity: 0.25, burnInAmount: 0.25, jitterAmount: 0.10,
+    backlightAmount: 0.10, chromaticAberration: 0.30, noiseAmount: 0.30, halation: 0.55,
+    glowingLine: 0.20, horizontalSync: 0.10 },
+  { name: 'VT100', text: '#AAFFAA', back: '#001A00',
+    curvature: 0.20, scanlineIntensity: 0.55, scanlineWidth: 1.00, glowAmount: 0.45,
+    flickerIntensity: 0.22, rgbMaskIntensity: 0.20, burnInAmount: 0.28, jitterAmount: 0.10,
+    backlightAmount: 0.05, chromaticAberration: 0.25, noiseAmount: 0.30, halation: 0.50,
+    glowingLine: 0.20, horizontalSync: 0.12 },
+  { name: 'Amber', text: '#FFB000', back: '#0a0500',
+    curvature: 0.22, scanlineIntensity: 0.55, scanlineWidth: 1.00, glowAmount: 0.50,
+    flickerIntensity: 0.22, rgbMaskIntensity: 0.18, burnInAmount: 0.28, jitterAmount: 0.10,
+    backlightAmount: 0.10, chromaticAberration: 0.20, noiseAmount: 0.30, halation: 0.65,
+    glowingLine: 0.22, horizontalSync: 0.12 },
+  { name: 'CGA Cyan', text: '#55FFFF', back: '#000000',
+    curvature: 0.20, scanlineIntensity: 0.50, scanlineWidth: 1.00, glowAmount: 0.45,
+    flickerIntensity: 0.20, rgbMaskIntensity: 0.18, burnInAmount: 0.18, jitterAmount: 0.08,
+    backlightAmount: 0.05, chromaticAberration: 0.25, noiseAmount: 0.28, halation: 0.55,
+    glowingLine: 0.15, horizontalSync: 0.08 },
+  { name: 'Dark Room', text: '#FF3333', back: '#050000',
+    curvature: 0.25, scanlineIntensity: 0.50, scanlineWidth: 1.20, glowAmount: 0.55,
+    flickerIntensity: 0.30, rgbMaskIntensity: 0.20, burnInAmount: 0.40, jitterAmount: 0.15,
+    backlightAmount: 0.12, chromaticAberration: 0.40, noiseAmount: 0.40, halation: 0.70,
+    glowingLine: 0.28, horizontalSync: 0.18 },
+  // Only in the browser: a quiet page in a book font, for people who came to write.
+  { name: 'Manuscript', text: '#EFE2C8', back: '#16110C', font: 'Garamond', size: 26,
+    curvature: 0.05, scanlineIntensity: 0.10, scanlineWidth: 1.00, glowAmount: 0.10,
+    flickerIntensity: 0.04, rgbMaskIntensity: 0.00, burnInAmount: 0.10, jitterAmount: 0.00,
+    backlightAmount: 0.10, chromaticAberration: 0.00, noiseAmount: 0.12, halation: 0.14,
+    glowingLine: 0.00, horizontalSync: 0.00 },
 ];
 
-const FONTS = [
-  { name: 'Courier', size: 26, css: '"Courier", "Courier New"' },
-  { name: 'VT323', size: 28 },
-  { name: 'Share Tech Mono', size: 24 },
-  { name: 'Press Start 2P', size: 14, leading: 1.6 },   // its letters fill the whole line
+// The Picture menu: label, setting, lowest, highest, what it does.
+const SLIDERS = [
+  ['GLOW', 'glowAmount', 0, 1, 'The bright haze hugging each letter.'],
+  ['HALO', 'halation', 0, 1, 'The wide, soft light around your writing.'],
+  ['BACKLIGHT', 'backlightAmount', 0, 1, 'A faint light over the whole screen.'],
+  ['SCANLINES', 'scanlineIntensity', 0, 1, 'How dark the lines across the screen are.'],
+  ['CURVE', 'curvature', 0, 0.4, 'How rounded the glass is.'],
+  ['GRAIN', 'noiseAmount', 0, 1, 'Dust and static in the picture.'],
+  ['FLICKER', 'flickerIntensity', 0, 1, 'Unsteady power. Needs Motion switched on.'],
+  ['JITTER', 'jitterAmount', 0, 1, 'Lines slipping sideways. Needs Motion switched on.'],
+  ['DEGRADE', 'degrade', 0, 1, 'An aging tube: burn-in, drift, color fringes. 50 is how this theme was made.'],
 ];
+// What Degrade controls, and how bad each one can get.
+const WEAR = { burnInAmount: 1, horizontalSync: 0.8, glowingLine: 0.7, chromaticAberration: 1, rgbMaskIntensity: 0.8 };
+
+const STEPS = {
+  time: [1, 3, 5, 10, 15, 20, 25, 30, 45, 60, 90, 120, 180],
+  words: [50, 100, 250, 500, 750, 1000, 1500, 1667, 2000, 3000, 5000],
+  characters: [140, 280, 500, 1000, 2000, 3000, 5000, 10000, 20000],
+};
+const GRACES = [3, 5, 8, 12];
+
+const FONTS = [
+  { name: 'Courier', size: 20, css: '"Courier", "Courier New"' },
+  { name: 'VT323', size: 22 },
+  { name: 'Share Tech Mono', size: 18 },
+  { name: 'Press Start 2P', size: 12, leading: 1.6 },   // its letters fill the whole line
+  // Letters of different widths, kept to a book-sized column with a slim cursor.
+  { name: 'Garamond', size: 26, leading: 1.1, css: '"Cormorant Garamond", Garamond, Georgia, serif', book: true, columns: 64 },
+];
+
+const INCH = 96;   // what browsers call an inch; close to a real one on most screens
+/** The widest side margin that still leaves a column to write in. */
+const mostMargin = () => Math.max(0, Math.floor((window.innerWidth * (settings.frame ? 0.88 : 1) - Math.max(260, settings.size * 9)) / INCH) / 2);
+
+/** The side margins until someone picks their own: 6.5 inches on a big screen, and
+    the same share of a smaller one. Phones need the whole width. */
+const usualMargin = () => window.innerWidth < 700 ? 0 : Math.min(6.5, Math.floor(window.innerWidth * 0.26 / INCH * 2) / 2);
+/** The side margins in use, in inches. 0 leaves it to the font. */
+const sideMargin = () => Math.min(settings.margin ?? usualMargin(), mostMargin());
 
 const WELCOME = 'Welcome to BLOONKY.\n\nA distraction-free CRT writing app.\n\nStart typing...';
 const CURSOR_BLINK_HZ = 0.46;
@@ -63,9 +131,10 @@ const FPS = 24;
 const settings = {
   theme: THEMES[0], font: FONTS[0], size: FONTS[0].size,
   centered: true, typewriter: true, frame: false,
-  // Flicker starts off for anyone whose computer asks for reduced motion. The
-  // Motion button overrides that, and the choice is remembered.
-  motion: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  motion: false, focus: true, sounds: false, volume: 0.6, readout: true,
+  margin: null,   // inches on each side, 0 to leave it to the font, or null for usualMargin
+  tweaks: {},   // theme name → the sliders that have been moved
+  plan: { danger: false, goal: 'time', time: 15, words: 500, characters: 2000, countUp: false, grace: 5 },
 };
 
 // How much bigger the tube is than the window. With the monitor frame off, the
@@ -76,7 +145,7 @@ const overscan = () => settings.frame ? 1 : 1 + settings.theme.curvature;
 const embedded = window.self !== window.top;
 
 const $ = id => document.getElementById(id);
-const screen = $('screen'), ink = $('ink'), bar = $('bar');
+const screen = $('screen'), ink = $('ink');
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const rgba = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1);
 
@@ -95,6 +164,8 @@ class Page {
     this.cache = new Map();   // paragraph text → its wrapped lines
     this.lines = [];
     this.text = '';
+    this.faded = false;       // the writing sits back behind a menu that covers it
+    this.slideX = this.slideY = 0;   // or moves out of its way
   }
 
   resize(width, height, scale) {
@@ -110,13 +181,19 @@ class Page {
     this.fontCSS = fontCSS(settings.font, settings.size);
     c.font = this.fontCSS;
     const m = c.measureText('M');
-    this.cell = m.width;
+    this.cell = settings.font.book ? c.measureText('n').width : m.width;
     const natural = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent;
     this.lineHeight = Math.ceil(natural * (settings.font.leading || 1));
     this.ascent = m.fontBoundingBoxAscent + (this.lineHeight - natural) / 2;
     // The part of each side that curves out of view, plus a comfortable margin.
     const hidden = settings.frame ? 0 : (1 - (1 + settings.theme.curvature / 2) / overscan()) / 2;
     this.padX = this.width * hidden + Math.min(80, this.width * 0.1);
+    if (sideMargin()) {   // as asked for, but always leaving room to write
+      this.padX = Math.max(this.width * hidden + sideMargin() * INCH, this.width * hidden + 8);
+    } else if (settings.font.columns) {
+      const sample = 'the quick brown fox jumps over the lazy dog ', column = c.measureText(sample).width / sample.length * settings.font.columns;
+      this.padX = Math.max(this.padX, (this.width - column) / 2);
+    }
     // Typewriter mode needs room for the first and last lines to sit mid-screen.
     this.padY = settings.typewriter ? this.height / 2 : this.height * hidden + Math.min(60, this.height * 0.12);
     this.widths = new Map();
@@ -130,11 +207,23 @@ class Page {
     return w;
   }
 
+  /** How far to move on after a letter in a book font. Some pairs tuck together,
+      but not the ones a font would join into a single shape: we draw letters one by one. */
+  advance(piece, next) {
+    const w = this.widthOf(piece);
+    if (!next || piece === '\t' || next === '\t' || piece === 'f' || (piece === 'T' && next === 'h')) return w;
+    const tuck = this.widthOf(piece + next) - this.widthOf(next) - w;
+    return Math.abs(tuck) < settings.size * 0.2 ? w + tuck : w;
+  }
+
   /** Break one paragraph into lines. Offsets are relative to the paragraph. */
   wrap(para) {
     const starts = [], widths = [];
     if (/^[\x20-\x7e]*$/.test(para)) {
-      for (let i = 0; i < para.length; i++) { starts.push(i); widths.push(this.cell); }
+      for (let i = 0; i < para.length; i++) {
+        starts.push(i);
+        widths.push(settings.font.book ? this.advance(para[i], para[i + 1]) : this.cell);
+      }
     } else if (splitter) {
       for (const s of splitter.segment(para)) { starts.push(s.index); widths.push(this.widthOf(s.segment)); }
     } else {
@@ -168,6 +257,7 @@ class Page {
   }
 
   layout(text) {
+    this.ctx.font = this.fontCSS;   // the menu shares this canvas and measures in its own size
     this.text = text;
     this.lines = [];
     const kept = new Map();
@@ -197,9 +287,23 @@ class Page {
     return lo;
   }
   left(line) {
-    return this.padX + (settings.centered ? (this.width - this.padX * 2 - line.l.width) / 2 : 0);
+    return this.padX + this.slideX + (settings.centered ? (this.width - this.padX * 2 - line.l.width) / 2 : 0);
   }
-  top(n) { return this.padY + n * this.lineHeight - this.scroll; }
+  top(n) { return this.padY + this.slideY + n * this.lineHeight - this.scroll; }
+  /** Move the writing into the `clear` space beside or above the menu, keeping the
+      line at `index` in view. No space: back to where it belongs. Returns whether it moved. */
+  makeRoom(clear, index) {
+    const wasX = this.slideX, wasY = this.slideY;
+    this.slideX = this.slideY = 0;
+    if (clear) {
+      this.slideX = clear.x + clear.width / 2 - this.width / 2;
+      if (!settings.centered) this.slideX = Math.max(this.slideX, clear.x - this.padX);   // never hide where lines begin
+      const middle = this.top(this.lineAt(index)) + this.lineHeight / 2;
+      this.slideY = Math.min(0, clear.y + clear.height / 2 - middle);
+      if (clear.height > this.height * 0.8) this.slideY = 0;
+    }
+    return this.slideX !== wasX || this.slideY !== wasY;
+  }
 
   /** Screen x of a character position within its line. */
   xOf(line, index) {
@@ -225,7 +329,7 @@ class Page {
     return line.l.wrapped && starts.length ? line.base + starts[starts.length - 1] : line.end;
   }
   indexAt(x, y) {
-    const n = Math.floor((y + this.scroll - this.padY) / this.lineHeight);
+    const n = Math.floor((y + this.scroll - this.padY - this.slideY) / this.lineHeight);
     if (n < 0) return 0;
     if (n >= this.lines.length) return this.text.length;
     return this.indexIn(n, x);
@@ -244,7 +348,8 @@ class Page {
     return false;
   }
 
-  draw(selStart, selEnd) {
+  /** `focus`: the position whose paragraph stays lit while the rest dims, or null. */
+  draw(selStart, selEnd, focus) {
     const c = this.ctx, { text, back } = settings.theme;
     c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
     c.font = this.fontCSS;
@@ -252,37 +357,63 @@ class Page {
     c.fillStyle = back;
     c.fillRect(0, 0, this.width, this.height);
 
-    const first = clamp(Math.floor((this.scroll - this.padY) / this.lineHeight), 0, this.lines.length);
-    const last = Math.min(this.lines.length, Math.ceil((this.scroll - this.padY + this.height) / this.lineHeight));
+    const first = clamp(Math.floor((this.scroll - this.padY - this.slideY) / this.lineHeight), 0, this.lines.length);
+    const last = Math.min(this.lines.length, Math.ceil((this.scroll - this.padY - this.slideY + this.height) / this.lineHeight));
+    const lit = focus === null ? null : this.lines[this.lineAt(focus)].base;
     for (let n = first; n < last; n++) {
       const line = this.lines[n], y = this.top(n);
       c.fillStyle = text;
+      c.globalAlpha = this.faded ? 0.22 : lit !== null && line.base !== lit ? 0.38 : 1;
       this.drawLine(line, y);
       const a = Math.max(selStart, line.start), b = Math.min(selEnd, line.end);
       const takesBreak = !line.l.wrapped && selStart <= line.end && selEnd > line.end;
       if (a < b || takesBreak) {
         const x = this.xOf(line, a), right = this.xOf(line, b) + (takesBreak ? this.cell / 2 : 0);
-        c.save();
-        c.beginPath(); c.rect(x, y, right - x, this.lineHeight); c.clip();
+        c.globalAlpha = 0.18;   // a dim block behind the words: a bright one's glow would drown them
         c.fillRect(x, y, right - x, this.lineHeight);
-        c.fillStyle = back;
-        this.drawLine(line, y);
-        c.restore();
       }
     }
+    c.globalAlpha = 1;
   }
-  drawLine(line, y) {
+
+  /** Draws a line, or just the part of it between two positions. */
+  drawLine(line, y, c = this.ctx, first = line.start, last = line.end) {
     const { starts, widths } = line.l, baseline = y + this.ascent;
-    const string = this.text.slice(line.start, line.end);
+    const string = this.text.slice(first, last);
     let x = this.left(line);
-    if (/^[\x20-\x7e]*$/.test(string)) { this.ctx.fillText(string, x, baseline); return; }
+    if (!settings.font.book && /^[\x20-\x7e]*$/.test(string)) { c.fillText(string, first === line.start ? x : this.xOf(line, first), baseline); return; }
     for (let k = 0; k < starts.length; k++) {
       const from = line.base + starts[k];
       const to = k + 1 < starts.length ? line.base + starts[k + 1] : line.end;
       const piece = this.text.slice(from, to);
-      if (piece !== '\t') this.ctx.fillText(piece, x, baseline);
+      if (piece !== '\t' && from >= first && from < last) c.fillText(piece, x, baseline);
       x += widths[k];
     }
+  }
+
+  /** A picture of the words between two positions, as they are on screen now, for
+      burn-in: { canvas, x, y, width, height }, or null if none are in view. */
+  ghost(from, to) {
+    const parts = [], edge = settings.size * 0.4;
+    let left = Infinity, right = -Infinity;
+    for (let n = Math.max(0, this.lineAt(from)); n < this.lines.length && this.lines[n].start < to; n++) {
+      const line = this.lines[n], y = this.top(n), a = Math.max(from, line.start), b = Math.min(to, line.end);
+      if (a >= b || y + this.lineHeight < 0 || y > this.height || !this.text.slice(a, b).trim()) continue;
+      parts.push([line, y, a, b]);
+      left = Math.min(left, this.xOf(line, a)); right = Math.max(right, this.xOf(line, b));
+    }
+    if (!parts.length) return null;
+    const x = left - edge, y = parts[0][1] - edge, width = right - left + edge * 2;
+    const height = parts[parts.length - 1][1] + this.lineHeight + edge - y;
+    const canvas = this.ghostCanvas = this.ghostCanvas || document.createElement('canvas');
+    canvas.width = Math.ceil(width * this.scale); canvas.height = Math.ceil(height * this.scale);
+    const c = canvas.getContext('2d', { alpha: false });
+    c.setTransform(this.scale, 0, 0, this.scale, -x * this.scale, -y * this.scale);
+    c.font = this.fontCSS; c.textBaseline = 'alphabetic';
+    c.fillStyle = c.shadowColor = '#fff';
+    c.shadowBlur = settings.size * 0.2 * this.scale;   // a little soft, like the real thing
+    for (const [line, top, a, b] of parts) this.drawLine(line, top, c, a, b);
+    return { canvas, x, y, width: canvas.width / this.scale, height: canvas.height / this.scale };
   }
 }
 
@@ -306,6 +437,8 @@ class Tube {
     for (const name of ['crt', 'persistence', 'downsample', 'blur']) this.programs[name] = this.program(name);
     gl.bindVertexArray(gl.createVertexArray());
     this.textTexture = this.texture();
+    this.stampTexture = this.texture();
+    this.noStamp();
     this.size = '';
     this.targets = [];
     this.lastTime = 0;
@@ -375,6 +508,20 @@ class Tube {
   }
 
   clearBurnIn() { this.wipe = true; }
+  /** Leave a slow-fading ghost of something. `rect` is its place in the picture, 0 to 1. */
+  stamp(canvas, rect) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.stampTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    this.stampRect = rect;
+  }
+  noStamp() {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.stampTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.stampRect = [0, 0, 0, 0];
+  }
 
   /** New flat picture of the text: upload it and rebuild the glow. */
   setPicture(canvas, scale) {
@@ -406,7 +553,7 @@ class Tube {
   frame(time, values) {
     const gl = this.gl;
     if (this.wipe) {
-      gl.clearColor(0, 0, 0, 1);
+      gl.clearColor(0, 0, 0, 0);
       for (const b of this.burn) { gl.bindFramebuffer(gl.FRAMEBUFFER, b.f); gl.clear(gl.COLOR_BUFFER_BIT); }
       this.wipe = false;
     }
@@ -415,7 +562,9 @@ class Tube {
     values.resolution = this.pictureSize;   // the whole tube, including any part out of view
     this.lastTime = time;
     const [write, read] = this.burn;
-    this.pass('persistence', write, { textTex: this.textTexture, prevPersist: read.t }, values);
+    values.stampRect = this.stampRect;
+    this.pass('persistence', write, { textTex: this.textTexture, prevPersist: read.t, stampTex: this.stampTexture }, values);
+    if (this.stampRect[2]) this.noStamp();
     this.pass('crt', null, { tex: this.textTexture, persistTex: write.t,
       glowNear: this.glow[0].out.t, glowMid: this.glow[1].out.t, glowWide: this.glow[2].out.t }, values);
     this.burn.reverse();
@@ -426,7 +575,7 @@ class Tube {
 
 const tube = new Tube(screen);
 if (!tube.gl) {
-  screen.hidden = bar.hidden = true;
+  screen.hidden = true;
   $('sorry').hidden = false;
   return;
 }
@@ -437,7 +586,14 @@ let needsLayout = true, needsDraw = true;
 let lastActivity = 0, degaussAt = 0;
 let byMouse = false;        // the selection was last changed with the mouse
 let goalX = null;           // column to aim for when moving up and down
-let lastSelection = '', lastFilmFrame = -1;
+let lastSelection = '', lastFilmFrame = -1, lastStatus = '';
+let session = null;         // the writing session in progress, if any
+let offAt = 0;              // when the tube was switched off by losing a session
+let typed = false;          // the words changed by typing, so anything missing was deleted
+let shownScroll = 0;        // where the page was scrolled to in the last picture
+let pulse = 0, lastPulse = 0;   // the red pulse in Break Through: how far through it is, in beats
+let notice = null;          // { text, until } shown on the status line
+let hinting = true;         // the status line shows everything, not just the count
 const clock = () => performance.now() / 1000;
 
 const shown = () => started ? ink.value : WELCOME;
@@ -447,7 +603,22 @@ const anchorEnd = () => ink.selectionDirection === 'backward' ? ink.selectionEnd
 function select(anchor, focus) {
   ink.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus), focus < anchor ? 'backward' : 'forward');
 }
-function scrolled() { tube.clearBurnIn(); needsDraw = true; }
+function scrolled() { needsDraw = true; }
+
+/** Lay the page out again. Anything just deleted leaves its ghost on the glass. */
+function relayout() {
+  const next = shown(), old = page.text;
+  if (typed && settings.theme.burnInAmount > 0) {
+    let from = 0, end = old.length, over = next.length;
+    while (from < end && from < over && old[from] === next[from]) from++;
+    while (end > from && over > from && old[end - 1] === next[over - 1]) { end--; over--; }
+    const g = end > from && page.lines.length ? page.ghost(from, end) : null;
+    if (g) tube.stamp(g.canvas, [g.x / page.width, (g.y + page.scroll - shownScroll) / page.height, g.width / page.width, g.height / page.height]);
+  }
+  typed = false;
+  page.layout(next);
+  needsLayout = false; needsDraw = true;
+}
 
 function resize() {
   const scale = Math.min(window.devicePixelRatio || 1, 2);
@@ -460,17 +631,35 @@ function resize() {
 
 function restyle() {
   saveLook();
-  document.documentElement.style.setProperty('--ink', settings.theme.text);
   resize();   // the tube's size depends on the theme's curve
   tube.clearBurnIn();
 }
 
+/** The clock rules run here and on a slow timer, since a hidden tab stops drawing. */
+function sessionTick() {
+  if (!session) return;
+  const now = clock(), was = session.state, state = session.tick(now);
+  if (state === was) return;
+  if (state === 'done') review = finishSession('done');   // shown at the next pause, so it never lands mid-sentence
+  if (state === 'lost') loseSession();
+}
+setInterval(sessionTick, 500);
+
 function tick() {
   requestAnimationFrame(tick);
+  sessionTick();
   if (tube.gl.isContextLost()) return;
   const now = clock();
+  if (review && !menu.open && !drag && !composing && now - lastActivity > 2 && (!embedded || document.hasFocus())) showReview();
+  if (offAt && now - offAt > 1.7) {
+    offAt = 0;
+    needsLayout = true; lastSelection = '';
+    tube.clearBurnIn();
+    menu.show('lost');
+  }
 
-  if (needsLayout) { page.layout(shown()); needsLayout = false; needsDraw = true; }
+  // While the tube is switching off, the last picture stays as it was.
+  if (!offAt && needsLayout) relayout();
 
   // The selection can change without an event we can rely on (undo, word-jumps,
   // Select All from a menu), so compare it every frame.
@@ -478,7 +667,7 @@ function tick() {
   const to = started ? ink.selectionEnd : page.text.length;
   const at = started ? focusEnd() : page.text.length;
   const selection = `${from},${to},${at}`;
-  if (selection !== lastSelection) {
+  if (!offAt && selection !== lastSelection) {
     lastSelection = selection;
     lastActivity = now;
     needsDraw = true;
@@ -486,69 +675,207 @@ function tick() {
     // slide out from under a double-click or drag. The next key re-centres it.
     if (!(byMouse && settings.typewriter) && page.reveal(at)) scrolled();
   }
+  if (notice && now > notice.until) notice = null;
+  const status = JSON.stringify(statusLine(now));
+  if (!offAt && status !== lastStatus) { lastStatus = status; needsDraw = true; }
 
   // Typing shows at once; everything else waits for the next film frame.
   const filmFrame = Math.floor(now * FPS);
-  if (!needsDraw && filmFrame === lastFilmFrame) return;
+  if (!(needsDraw && !offAt) && filmFrame === lastFilmFrame) return;
   lastFilmFrame = filmFrame;
 
-  if (needsDraw) { page.draw(from, to); tube.setPicture(page.canvas, page.scale); needsDraw = false; }
+  if (needsDraw && !offAt) {
+    const menuFont = size => fontCSS(settings.font, size);
+    const clear = menu.open ? menu.place(page.ctx, view(), menuFont, touch) : null;
+    if (page.makeRoom(clear, Math.min(at, page.text.length))) tube.clearBurnIn();
+    page.faded = menu.open && !clear;
+    page.draw(from, to, settings.focus && started && !page.faded ? at : null);
+    drawStatus(page.ctx, now);
+    if (menu.open) menu.draw(page.ctx, view(), clearColors(), menuFont, touch);
+    tube.setPicture(page.canvas, page.scale);
+    needsDraw = false;
+  }
 
-  const caret = page.caret(at);
+  const caret = page.caret(Math.min(at, page.text.length));
   const inkX = caret.x - (page.width - window.innerWidth) / 2, inkY = caret.y - (page.height - window.innerHeight) / 2;
   ink.style.transform = `translate(${clamp(inkX, 0, window.innerWidth - 4)}px, ${clamp(inkY, 0, window.innerHeight - 30)}px)`;
 
-  const t = settings.theme, still = !settings.motion;
+  const t = settings.theme, still = !settings.motion, busy = menu.open || offAt > 0;
+  const off = offAt ? clamp((now - offAt) / 1.0, 0, 1) : 0;
+  // Break Through: a pause makes the picture pulse deep red, faster and deeper as
+  // time runs out. It stays under three beats a second: quicker red flashing can
+  // set off seizures.
+  const panic = session ? clamp((session.urgency(now) - 0.15) / 0.85, 0, 1) : 0;
+  pulse = panic ? pulse + Math.min(0.1, now - lastPulse) * (still ? 0.45 + 0.9 * panic : 0.5 + 2.0 * panic * panic) : 0;
+  lastPulse = now;
+  // Each beat comes up quickly and dies away slowly, like phosphor.
+  const at0 = pulse % 1, rise = Math.min(1, at0 / 0.28);
+  const beat = at0 < 0.28 ? 0.08 + 0.92 * rise * rise * (3 - 2 * rise) : Math.exp(-(at0 - 0.28) * 3.5);
+  const alarm = offAt ? 1 - off : Math.min(1, panic * 8) * (panic * 0.3 + beat * (0.4 + panic * 0.3));
   tube.frame(filmFrame / FPS, {
     ...t,
     textColor: rgba(t.text), backgroundColor: rgba(t.back),
+    glowAmount: t.glowAmount + alarm * 0.7, halation: t.halation + alarm * 2.2,
     flickerIntensity: still ? 0 : t.flickerIntensity,
     jitterAmount: still ? 0 : t.jitterAmount,
     glowingLine: still ? 0 : t.glowingLine,
     horizontalSync: still ? 0 : t.horizontalSync,
-    cursorRect: from === to ? [caret.x / page.width, caret.y / page.height,
-                               page.cell / page.width, page.lineHeight / page.height] : [0, 0, 0, 0],
-    cursorStyle: 0, cursorVisible: 1,
+    alarm, drift: still ? 0 : alarm * 0.004,
+    shift: [0, (page.scroll - shownScroll) / page.height],
+    collapse: still ? 0 : off,   // without motion the picture simply cuts out
+    cursorRect: from === to && !busy ? [caret.x / page.width, caret.y / page.height,
+                                        page.cell / page.width, page.lineHeight / page.height] : [0, 0, 0, 0],
+    cursorStyle: settings.font.book ? 2 : 0, cursorVisible: 1,
     cursorBlinkRate: now - lastActivity < 0.5 ? 0 : CURSOR_BLINK_HZ,   // solid while typing
-    focusRect: [0, 0, 0, 0],
+    focusRect: [0, 0, 0, 0],   // the Mac app dims here; this version does it in Page.draw, glow and all
     pixelScale: page.scale, bezel: settings.frame ? 1 : 0, overscan: overscan(),
     degaussTime: degaussAt,
   });
+  shownScroll = page.scroll;
 }
+
+// ---- Status line ----
+
+const touch = matchMedia('(pointer: coarse)').matches;
+const mac = /Mac|iP(hone|ad)/.test(navigator.platform);
+let menuButton = null, counted = { text: null, words: 0 };
+
+/** The part of the flat picture that's in view, above any on-screen keyboard. */
+function view() {
+  const vv = window.visualViewport, bottom = vv && vv.scale < 1.05 ? Math.min(window.innerHeight, vv.offsetTop + vv.height) : window.innerHeight;
+  const shrink = settings.frame ? 0.88 : 1, w = window.innerWidth * shrink, h = bottom - window.innerHeight * (1 - shrink);
+  return { x: (page.width - w) / 2, y: (page.height - window.innerHeight * shrink) / 2, width: w, height: h,
+           bulge: settings.frame ? 0 : w * settings.theme.curvature * 0.2 };   // how far the glass draws the sides inward
+}
+
+function pageWords() {
+  const text = started ? ink.value : '';
+  if (counted.text !== text) counted = { text, words: countWords(text) };
+  return counted.words;
+}
+
+function statusLine(now) {
+  const warning = session ? session.warning(now) : null;
+  const count = session && (settings.readout || hinting || menu.open) ? session.readout(now) : '';
+  if (!hinting && started && !saveFailed) return { warning, notice: notice && notice.text, count };
+  const words = pageWords();
+  return {
+    warning, notice: notice && notice.text,
+    menu: touch ? 'MENU' : `${document.fullscreenElement ? (mac ? 'CMD+/' : 'CTRL+/') : 'ESC'}: MENU`,
+    count: count || (started ? `${words} ${words === 1 ? 'WORD' : 'WORDS'}` : ''),
+    saved: saveFailed ? 'NOT SAVED! USE DOWNLOAD' : atRisk() ? 'NOT SAVED YET' : !started ? 'SAVES AS YOU TYPE' : unsaved ? '' : 'SAVED',
+  };
+}
+
+function drawStatus(c, now) {
+  const s = statusLine(now), { text, back } = clearColors(), v = view();
+  menuButton = null;
+  c.save();
+  c.textBaseline = 'middle'; c.textAlign = 'left';
+  c.font = fontCSS(settings.font, 100);
+  const ratio = c.measureText('ABCDEFGHIJKLMNOPQRSTUVWXYZ').width / 2600, natural = Math.min(22, 10.8 / ratio);
+  if (!menu.open) {
+    const parts = s.notice ? [s.menu, s.notice] : [s.menu, s.count, s.saved], line = parts.filter(Boolean).join('   ');
+    if (line) {
+      const size = Math.min(natural, v.width * 0.92 / ratio / line.length), cell = size * ratio;
+      c.font = fontCSS(settings.font, size);
+      const words = parts.filter(Boolean), wide = part => c.measureText(part).width;
+      const w = words.reduce((sum, part) => sum + wide(part), cell * 3 * (words.length - 1)), h = size * 1.7, x = v.x + (v.width - w) / 2;
+      // Flat position of a spot just above the bottom of the window.
+      const y = Math.min(v.y + v.height - h * 0.9, page.height - h);
+      c.fillStyle = back; c.fillRect(x - cell * 1.5, y - h / 2, w + cell * 3, h);
+      c.fillStyle = text;
+      let at = x;
+      for (const part of words) {
+        const width = wide(part);
+        if (part === s.menu) {   // drawn as a key, so it reads as something to press
+          menuButton = { x: at - cell * 1.5, y: y - Math.max(h, touch ? 44 : 0) / 2, w: width + cell * 3, h: Math.max(h, touch ? 44 : 0) };
+          c.strokeStyle = text; c.lineWidth = Math.max(1.2, size / 13);
+          c.strokeRect(at - cell * 0.7, y - h * 0.42, width + cell * 1.4, h * 0.84);
+        }
+        c.fillText(part, at, y);
+        at += width + cell * 3;
+      }
+    }
+  }
+  if (s.warning !== null && !menu.open) {
+    const line = `STILL THERE?  ${s.warning}`, size = Math.min(natural * 2, v.width * 0.8 / ratio / line.length);
+    c.font = fontCSS(settings.font, size);
+    const w = c.measureText(line).width + 4 * size * ratio, h = size * 2.2, x = v.x + (v.width - w) / 2, y = v.y + v.height * 0.2;
+    c.fillStyle = back; c.fillRect(x, y, w, h);
+    c.strokeStyle = text; c.lineWidth = size / 9; c.strokeRect(x, y, w, h);
+    c.fillStyle = text; c.textAlign = 'center'; c.fillText(line, x + w / 2, y + h / 2);
+  }
+  c.restore();
+}
+
+const say = text => { $('said').textContent = text; };
+function announce(text, seconds = 8) { notice = { text, until: clock() + seconds }; say(text); }
+
+let hintTimer;
+function hideHint() {
+  hinting = false;
+  screen.classList.add('writing');   // hides the pointer too
+}
+function showHint() {
+  hinting = true;
+  screen.classList.remove('writing');
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(hideHint, 2500);
+}
+window.addEventListener('pointermove', showHint);
+window.addEventListener('pointerdown', showHint);
 
 // ---- Saving ----
 //
-// The page and the look are kept in this browser's own storage. Nothing is sent
-// anywhere.
+// Everything is kept in this browser's own storage. Nothing is sent anywhere.
+//   bloonky.page    the page being written
+//   bloonky.shelf   every other page
+//   bloonky.look    theme, sliders and other choices
+//   bloonky.presets looks this person has saved
+//   bloonky.log     past sessions, for the stats: numbers only
 
-const PAGE_KEY = 'bloonky.page', LOOK_KEY = 'bloonky.look';
-let saveTimer = null, unsaved = false;
+const PAGE_KEY = 'bloonky.page', SHELF_KEY = 'bloonky.shelf', LOOK_KEY = 'bloonky.look', LOG_KEY = 'bloonky.log';
+let saveTimer = null, unsaved = false, saveFailed = false;
+let toShelve = [];   // pages that must reach the shelf before the current page is overwritten
 
 const stored = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const store = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const shelf = () => { const s = stored(SHELF_KEY); return Array.isArray(s) ? s.filter(p => p && typeof p.text === 'string') : []; };
+
+const pastSessions = () => { const l = stored(LOG_KEY); return Array.isArray(l) ? l.filter(s => s && [s.when, s.words, s.seconds].every(Number.isFinite)) : []; };
+/** Adds the session to the stats, or updates it if it's already there. */
+function logSession(how) {
+  if (session.started === null) return null;
+  const entry = { id: session.id, ...session.record(clock(), how, Date.now()) };
+  try { store(LOG_KEY, [...pastSessions().filter(s => s.id !== entry.id), entry]); } catch { /* the writing matters more than the stats */ }
+  return entry;
+}
+
+/** In Break Through, the words on screen aren't safe yet and must never be saved over the page. */
+const atRisk = () => !!session && session.plan.danger;
 
 function saveSoon() {
+  if (atRisk()) return;
   unsaved = true;
   if (saveTimer === null) saveTimer = setTimeout(savePage, 400);
 }
 function savePage() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  if (!unsaved) return;
+  if (!unsaved || atRisk()) return;
   try {
-    localStorage.setItem(PAGE_KEY, JSON.stringify({ text: ink.value, cursor: focusEnd() }));
-    unsaved = false;
-    $('status').textContent = 'Saved in this browser';
-    $('status').classList.remove('problem');
+    if (toShelve.length) { store(SHELF_KEY, [...toShelve, ...shelf()]); toShelve = []; }
+    store(PAGE_KEY, { text: ink.value, cursor: focusEnd() });
+    unsaved = saveFailed = false;
   } catch {   // storage is full or switched off
-    $('status').textContent = 'NOT SAVED! Use Download';
-    $('status').classList.add('problem');
-    showBar();
+    saveFailed = true;
   }
 }
 function saveLook() {
-  const { theme, font, size, centered, typewriter, motion, frame } = settings;
+  const { theme, font, size, centered, typewriter, motion, frame, focus, sounds, volume, readout, margin, tweaks, plan } = settings;
   try {
-    localStorage.setItem(LOOK_KEY, JSON.stringify({ theme: theme.name, font: font.name, size, centered, typewriter, motion, frame }));
+    store(LOOK_KEY, { theme: theme.name, font: font.name, size, centered, typewriter, motion, frame, focus, sounds, volume, readout, margin, tweaks, plan, usual });
   } catch { /* the look isn't worth interrupting anyone for */ }
 }
 
@@ -560,35 +887,255 @@ function showPage(saved) {
   started = ink.value !== '' || started;
   needsLayout = true;
 }
+
+// ---- Saved looks: themes this person has made ----
+//
+// They live apart from bloonky.look so two open tabs can't wipe each other's.
+
+const PRESET_KEY = 'bloonky.presets';
+let presets = [];
+function loadPresets() {
+  const list = stored(PRESET_KEY);
+  presets = (Array.isArray(list) ? list : []).filter(p => p && typeof p.name === 'string' && p.name).map(p => {
+    const look = { ...THEMES[0] };
+    for (const key in look) if (typeof p[key] === typeof look[key]) look[key] = p[key];
+    for (const key of ['text', 'back']) if (!/^#[0-9a-f]{6}$/i.test(look[key])) look[key] = THEMES[0][key];
+    if (FONTS.some(f => f.name === p.font) && p.size >= 12 && p.size <= 48) Object.assign(look, { font: p.font, size: p.size });
+    if (typeof p.centered === 'boolean') look.centered = p.centered;
+    if (p.margin === null || Number.isFinite(p.margin)) look.margin = p.margin;
+    return { ...look, from: p.from, mine: true };
+  });
+}
+const everyTheme = () => [...THEMES, ...presets];
+const isMine = name => presets.some(p => p.name === name);
+
+// Some themes bring their own font, size, centering or margins. These are what to go back to.
+const usual = {};
+function rememberUsual() {
+  const old = settings.theme, now = { font: settings.font.name, size: settings.size };
+  if (!old.font || old.font !== now.font || old.size !== now.size) Object.assign(usual, now);
+  for (const key of ['centered', 'margin']) if (!(key in old) || old[key] !== settings[key]) usual[key] = settings[key];
+}
+function wear(name) {
+  rememberUsual();
+  settings.theme = themed(name);
+  const theme = settings.theme, from = theme.font ? theme : usual;
+  for (const key of ['centered', 'margin']) settings[key] = [theme, usual, settings].find(from => key in from)[key];   // an unset margin is null, and counts
+  const font = FONTS.find(f => f.name === from.font);
+  if (font && (font !== settings.font || from.size !== settings.size)) pickFont(font, from.size); else restyle();
+}
+/** Keep everything about how the page looks now as a theme. Returns whether it worked. */
+function savePreset(name) {
+  const { degrade, mine, from, ...look } = settings.theme, old = look.name;
+  rememberUsual();
+  const made = { ...look, name, from: mine ? from : old, font: settings.font.name, size: settings.size, centered: settings.centered, margin: settings.margin };
+  loadPresets();
+  const at = presets.findIndex(p => p.name === name), list = [...presets];
+  if (at < 0) list.push(made); else list[at] = made;
+  try { store(PRESET_KEY, list); } catch { return false; }
+  loadPresets();
+  delete settings.tweaks[old]; delete settings.tweaks[name];   // the changes live in the new one now
+  settings.theme = themed(name);
+  restyle();
+  return true;
+}
+function deletePreset() {
+  const { name, from } = settings.theme;
+  loadPresets();
+  try { store(PRESET_KEY, presets.filter(p => p.name !== name)); } catch { return; }
+  delete settings.tweaks[name];
+  wear(from);
+  loadPresets();
+}
+
+/** A theme with this person's colors and slider changes on top. */
+function themed(name) {
+  const made = everyTheme().find(t => t.name === name) || THEMES[0], theme = { ...made, degrade: 0.5 }, tweaks = settings.tweaks[made.name] || {};
+  for (const [, key, low, high] of SLIDERS) if (Number.isFinite(tweaks[key])) theme[key] = clamp(tweaks[key], low, high);
+  for (const key of ['text', 'back']) if (/^#[0-9a-f]{6}$/i.test(tweaks[key])) theme[key] = tweaks[key];
+  return age(theme);
+}
+/** Degrade: 0 is a healthy tube, 0.5 the theme as it was made, 1 is falling apart. */
+function age(theme) {
+  const made = everyTheme().find(t => t.name === theme.name) || theme, d = theme.degrade;
+  for (const key in WEAR) theme[key] = d <= 0.5 ? made[key] * d * 2 : made[key] + (Math.max(made[key], WEAR[key]) - made[key]) * (d - 0.5) * 2;
+  return theme;
+}
+/** Remember one change to the current theme. */
+function tweak(key, value) {
+  const { theme, tweaks } = settings;
+  theme[key] = value;
+  tweaks[theme.name] = { ...tweaks[theme.name], [key]: value };
+  if (!sliding) saveLook();
+}
+
+// ---- Colors ----
+
+const toHex = ([h, s, l]) => '#' + [0, 8, 4].map(n => {
+  const k = (n + h * 12) % 12, v = l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+  return Math.round(v * 255).toString(16).padStart(2, '0');
+}).join('');
+const fromHex = hex => {
+  const [r, g, b] = rgba(hex), high = Math.max(r, g, b), low = Math.min(r, g, b), l = (high + low) / 2, range = high - low;
+  if (!range) return [0, 0, l];
+  const h = high === r ? (g - b) / range + 6 : high === g ? (b - r) / range + 2 : (r - g) / range + 4;
+  return [h / 6 % 1, range / (1 - Math.abs(2 * l - 1)), l];
+};
+// Black and gray have no hue to read back, so the sliders' own positions are kept.
+const mixed = {};
+const mixOf = key => {
+  const hex = settings.theme[key];
+  if (!mixed[key] || mixed[key].hex !== hex) mixed[key] = { hex, hsl: fromHex(hex) };
+  return mixed[key].hsl;
+};
+const luminance = hex => { const [r, g, b] = rgba(hex).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return r * 0.2126 + g * 0.7152 + b * 0.0722; };
+const contrast = (a, b) => { const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y); return (high + 0.05) / (low + 0.05); };
+/** The colors for menus and the status line: the theme's, unless they'd be
+    unreadable. Then nobody could find their way back to change them. */
+function clearColors() {
+  const { text, back } = settings.theme;
+  return contrast(text, back) >= 2 ? { text, back } : { text: luminance(back) > 0.18 ? '#000000' : '#ffffff', back };
+}
 function restore() {
-  const look = stored(LOOK_KEY) || {};
-  settings.theme = THEMES.find(t => t.name === look.theme) || settings.theme;
+  const look = stored(LOOK_KEY) || {}, plan = look.plan || {};
+  if (look.tweaks && typeof look.tweaks === 'object') settings.tweaks = look.tweaks;
+  loadPresets();
+  settings.theme = themed(look.theme);
+  if (look.usual && typeof look.usual === 'object') {
+    const { font, size, centered, margin } = look.usual;
+    if (FONTS.some(f => f.name === font) && size >= 12 && size <= 48) Object.assign(usual, { font, size });
+    if (typeof centered === 'boolean') usual.centered = centered;
+    if (margin === null || Number.isFinite(margin)) usual.margin = margin;
+  }
   settings.font = FONTS.find(f => f.name === look.font) || settings.font;
   settings.size = clamp(Number(look.size) || settings.font.size, 12, 48);
-  for (const key of ['centered', 'typewriter', 'motion', 'frame'])
+  for (const key of ['centered', 'typewriter', 'motion', 'frame', 'focus', 'sounds', 'readout'])
     if (typeof look[key] === 'boolean') settings[key] = look[key];
-  $('theme').value = settings.theme.name;
-  $('font').value = settings.font.name;
-  for (const [id, key] of [['align', 'centered'], ['typewriter', 'typewriter'], ['motion', 'motion'], ['frame', 'frame']])
-    $(id).setAttribute('aria-pressed', settings[key]);
+  if (Number.isFinite(look.margin)) settings.margin = clamp(look.margin, 0, 30);
+  if (Number.isFinite(look.volume)) settings.volume = clamp(look.volume, 0, 1);
+  for (const key of ['danger', 'countUp']) if (typeof plan[key] === 'boolean') settings.plan[key] = plan[key];
+  for (const key of ['time', 'words', 'characters']) if (plan[key] >= 1) settings.plan[key] = Math.min(999999, Math.floor(plan[key]));
+  if (['time', 'words', 'characters', 'none'].includes(plan.goal)) settings.plan.goal = plan.goal;
+  if (GRACES.includes(plan.grace)) settings.plan.grace = plan.grace;
   showPage(stored(PAGE_KEY));
 }
 
-// Another tab saved: follow it, so the two never overwrite each other.
+// Another tab saved: follow it, so the two never overwrite each other. During
+// Break Through this tab keeps its own words and catches up afterwards.
 window.addEventListener('storage', e => {
-  if (e.key !== PAGE_KEY || e.newValue === null) return;
+  if (e.key === PRESET_KEY) loadPresets();
+  if (e.key !== PAGE_KEY || e.newValue === null || atRisk()) return;
   clearTimeout(saveTimer);
   saveTimer = null;
   unsaved = false;
   showPage(stored(PAGE_KEY));
 });
 // Last chance before the tab closes or goes to the background.
-window.addEventListener('pagehide', savePage);
+window.addEventListener('pagehide', () => {
+  savePage();
+  if (session) logSession(atRisk() ? 'lost' : 'stopped');
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden) savePage(); });
 window.addEventListener('beforeunload', e => {
   savePage();
-  if (unsaved) e.preventDefault();   // only warn when saving isn't working
+  if (unsaved || (atRisk() && ink.value.trim())) e.preventDefault();
 });
+
+// ---- Pages ----
+
+const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const thisPage = () => ({ id: newId(), text: ink.value, cursor: focusEnd(), when: Date.now() });
+
+/** Put other words on screen. Whatever was there goes to the shelf first. */
+function turnTo(next, keep = started ? thisPage() : null) {
+  if (keep && keep.text.trim()) toShelve.push(keep);
+  ink.value = next.text;
+  select(next.cursor || 0, next.cursor || 0);
+  started = true; unsaved = true; needsLayout = true;
+  tube.clearBurnIn();
+  savePage();
+}
+function newPage() { stopSession(); turnTo({ text: '' }); }
+function openPage(id) {
+  const next = shelf().find(p => p.id === id);
+  if (!next) return;
+  stopSession();
+  turnTo(next);
+  // Only leaves the shelf once it's safely the current page.
+  if (!saveFailed) try { store(SHELF_KEY, shelf().filter(p => p.id !== id)); } catch { /* it stays on the shelf too */ }
+}
+function deletePage() { stopSession(); turnTo({ text: '' }, null); announce('PAGE DELETED'); }
+
+// ---- Sessions ----
+
+function beginSession() {
+  const { danger, goal, countUp, grace } = settings.plan;
+  savePage();
+  menu.close();
+  if (danger) {
+    if (unsaved) { announce('YOUR PAGE ISN\'T SAVED YET, SO BREAK THROUGH CAN\'T START'); return; }
+    // The page being written is already in storage. It isn't touched again until this is over.
+    besideRun = { ...thisPage(), text: started ? ink.value : '' };
+    ink.value = '';
+  }
+  started = true; needsLayout = true;
+  review = null;
+  session = new Session({ danger, goal: danger && goal === 'none' ? 'time' : goal, amount: settings.plan[goal] || settings.plan.time, countUp, grace }, ink.value);
+  session.id = newId();
+  announce('THE CLOCK STARTS WHEN YOU TYPE', Infinity);
+}
+let review = null;      // the finished session, until its end screen has been seen
+let besideRun = null;   // the page set aside while Break Through is running
+const setAside = () => {   // another tab may have added to it since
+  const saved = stored(PAGE_KEY);
+  return saved && typeof saved.text === 'string' ? { ...besideRun, ...saved } : besideRun;
+};
+
+/** The words are safe: a goal was reached, or the writer chose to stop. Returns
+    what the end screen needs, or null if nothing was ever typed. */
+function finishSession(how) {
+  if (!session) return null;
+  const { danger } = session.plan, summary = session.summary(clock()), wrote = ink.value;
+  const word = how === 'done' ? 'DONE!' : danger ? 'SAVED.' : 'STOPPED.';
+  if (how === 'done') Sounds.chime();
+  const best = tally(pastSessions()).biggest, entry = logSession(how);
+  const result = entry && { word, words: entry.words, time: clockFace(session.elapsed(clock())), stopped: how === 'stopped', speed: speedOf(entry.words, entry.seconds),
+                            record: best > 0 && entry.words > best };
+  session = null;
+  if (danger) {
+    const aside = setAside();
+    if (wrote.trim()) turnTo({ text: wrote, cursor: focusEnd() }, aside); else showPage(aside);
+  }
+  announce(saveFailed ? 'NOT SAVED! USE DOWNLOAD IN THE MENU' : `${word} ${summary}`, 12);
+  return result;
+}
+const stopSession = () => { finishSession('stopped'); review = null; };
+/** Stopping on purpose goes to the end screen, and from there to the main menu. */
+function stopAndReview() {
+  review = finishSession('stopped');
+  menu.show(review ? 'done' : 'main');
+}
+function showReview() {
+  menu.show('done');
+  $('menu').focus({ preventScroll: true });
+}
+
+let lost = '';
+function loseSession() {
+  lost = `${session.words} ${session.words === 1 ? 'WORD' : 'WORDS'}`;
+  logSession('lost');
+  Sounds.switchOff();
+  menu.close();
+  session = null; notice = null;
+  offAt = clock();
+  if (!settings.motion) {   // no collapsing picture: it just goes dark
+    const c = page.ctx;
+    c.fillStyle = settings.theme.back; c.fillRect(0, 0, page.width, page.height);
+    tube.setPicture(page.canvas, page.scale);
+  }
+  showPage(setAside());
+  $('menu').focus({ preventScroll: true });
+}
 
 function download() {
   const firstLine = (ink.value.match(/\S.*/) || [''])[0];
@@ -599,18 +1146,49 @@ function download() {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
+/** Puts the page on the clipboard. Returns whether it worked. */
+async function copyPage() {
+  try { await navigator.clipboard.writeText(ink.value); return true; } catch { /* not allowed inside some websites */ }
+  const box = document.createElement('textarea'), before = document.activeElement;
+  box.value = ink.value; box.readOnly = true;
+  box.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.append(box);
+  box.select();
+  let worked = false;
+  try { worked = document.execCommand('copy'); } catch { /* says so below */ }
+  box.remove();
+  if (before) before.focus({ preventScroll: true });
+  return worked;
+}
 window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
     e.preventDefault();
-    if (started) download();
+    if (atRisk()) announce('KEEP TYPING, OR SAVE AND STOP FROM THE MENU', 4);
+    else if (started) download();
   }
 });
 
 // ---- Typing ----
 
-ink.addEventListener('input', () => {
+// Break Through is for new words only.
+ink.addEventListener('beforeinput', e => {
+  if (atRisk() && /^insertFrom(Paste|Drop|Yank)/.test(e.inputType)) { e.preventDefault(); announce('NO PASTING IN BREAK THROUGH', 3); }
+});
+let composing = false;   // part-way through an accent or a Japanese word, say
+ink.addEventListener('compositionstart', () => { composing = true; });
+ink.addEventListener('compositionend', () => { composing = false; });
+ink.addEventListener('input', e => {
   byMouse = false;
+  if (menu.open) menu.close();   // dictation and emoji pickers can get words past it
   started = true;
+  const kind = e.inputType || '', real = /^insert/.test(kind) && /\S/.test(e.data || '');
+  typed = true;
+  Sounds.key(session ? session.danger(clock()) : 0);
+  if (session) {
+    session.changed(clock(), ink.value, real);
+    if (notice && notice.until === Infinity && real) notice = null;
+  }
+  hideHint();
   saveSoon();
   goalX = null;
   lastActivity = clock();
@@ -620,14 +1198,14 @@ ink.addEventListener('input', () => {
 ink.addEventListener('keydown', e => {
   if (e.isComposing) return;
   byMouse = false;
-  const mac = /Mac|iP(hone|ad)/.test(navigator.platform), cmd = mac ? e.metaKey : e.ctrlKey;
+  const cmd = mac ? e.metaKey : e.ctrlKey;
   if (e.key === 'Tab' && !e.shiftKey && !cmd && !e.altKey) {
     e.preventDefault();
     document.execCommand('insertText', false, '\t');   // unlike setting .value, this can be undone
     return;
   }
   if (!started) return;
-  if (needsLayout) { page.layout(shown()); needsLayout = false; needsDraw = true; }
+  if (needsLayout) relayout();
 
   // Moves that depend on where lines wrap have to use our layout.
   const at = focusEnd(), n = page.lineAt(at), last = page.lines.length - 1;
@@ -664,7 +1242,7 @@ function flatPoint(e) {
   return [(x * bend * 0.5 + 0.5) * page.width, (y * bend * 0.5 + 0.5) * page.height];
 }
 
-let drag = null, clicks = 0, lastClick = { time: 0, x: 0, y: 0 };
+let drag = null, sliding = false, swipe = null, clicks = 0, lastClick = { time: 0, x: 0, y: 0 };
 
 function unitAt(index) {
   const text = page.text;
@@ -685,6 +1263,18 @@ function unitAt(index) {
 screen.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   e.preventDefault();
+  if (session) session.alive(clock());
+  if (offAt) return;
+  const [x, y] = flatPoint(e), b = menuButton;
+  if (menu.open) {
+    const row = menu.screen.rows[menu.rowAt(x, y)];
+    if (e.pointerType === 'touch' && !(row && row.level && menu.onTrack(x))) {   // could be a tap or a scroll
+      swipe = { y, moved: false };
+      screen.setPointerCapture(e.pointerId);
+    } else if (menu.down(x, y)) { sliding = true; screen.setPointerCapture(e.pointerId); }
+    return;
+  }
+  if (b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { openMenu(); return; }
   ink.focus({ preventScroll: true });
   if (!started) return;
   byMouse = true;
@@ -698,108 +1288,311 @@ screen.addEventListener('pointerdown', e => {
   screen.setPointerCapture(e.pointerId);
 });
 screen.addEventListener('pointermove', e => {
-  if (!drag) return;
+  if (!drag) {
+    const [x, y] = flatPoint(e), b = menuButton;
+    if (swipe) {
+      const rows = Math.trunc((swipe.y - y) / menu.box.rowH);
+      if (Math.abs(swipe.y - y) > 10) swipe.moved = true;
+      if (rows) { menu.wheel(rows); swipe.y -= rows * menu.box.rowH; }
+    } else if (sliding) menu.drag(x); else if (menu.open && e.pointerType !== 'touch') menu.hover(x, y);
+    screen.classList.toggle('pressable', menu.open ? menu.rowAt(x, y) >= 0 : !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    return;
+  }
   const [a, b] = unitAt(page.indexAt(...flatPoint(e)));
   if (a < drag.unit[0]) select(drag.unit[1], a); else select(drag.unit[0], Math.max(b, drag.unit[1]));
 });
-screen.addEventListener('click', () => ink.focus({ preventScroll: true }));   // phones only open the keyboard from a tap
-for (const end of ['pointerup', 'pointercancel']) screen.addEventListener(end, () => { drag = null; });
+screen.addEventListener('click', () => { if (!menu.open && !offAt) ink.focus({ preventScroll: true }); });   // phones only open the keyboard from a tap
+for (const end of ['pointerup', 'pointercancel']) screen.addEventListener(end, e => {
+  if (swipe && !swipe.moved && end === 'pointerup' && menu.open) menu.down(...flatPoint(e));
+  swipe = null;
+  if (sliding) { saveLook(); if (menu.open && menu.name === 'sound') Sounds.key(); }
+  drag = null; sliding = false;
+});
 
+let wheeled = 0;
 screen.addEventListener('wheel', e => {
   if (e.ctrlKey) return;   // pinch-zoom
-  if (embedded && document.activeElement !== ink) return;   // let the surrounding page scroll
+  if (embedded && !menu.open && document.activeElement !== ink) return;   // let the surrounding page scroll
   e.preventDefault();
   const unit = e.deltaMode === 1 ? page.lineHeight : e.deltaMode === 2 ? page.height : 1;
+  if (offAt) return;
+  if (menu.open) {
+    wheeled += e.deltaY * unit;
+    const rows = Math.trunc(wheeled / 30);
+    wheeled -= rows * 30;
+    if (rows) menu.wheel(rows);
+    return;
+  }
   if (page.scrollTo(page.scroll + e.deltaY * unit)) scrolled();
 }, { passive: false });
 
-// ---- Control bar ----
+// ---- Menu ----
 
-for (const t of THEMES) $('theme').add(new Option(t.name));
-for (const f of FONTS) $('font').add(new Option(f.name));
 const backToWriting = () => ink.focus({ preventScroll: true });
+const cycle = (list, now, step) => list[(list.indexOf(now) + step + list.length) % list.length];
+const onOff = (label, key, help, after = () => {}) => {
+  const flip = () => { settings[key] = !settings[key]; after(); saveLook(); };
+  return { label, help, value: () => settings[key] ? 'ON' : 'OFF', nudge: flip };
+};
+const go = (label, to, help) => ({ label, help, value: () => '>', opens: true, press: () => menu.show(to) });
 
-$('theme').addEventListener('change', e => {
-  const theme = settings.theme = THEMES[e.target.selectedIndex];
-  if (theme.font) {   // presets carry their own font
-    settings.font = FONTS.find(f => f.name === theme.font);
-    settings.size = theme.size;
-    $('font').value = theme.font;
-  }
-  restyle(); backToWriting();
-});
-$('font').addEventListener('change', async e => {
-  const font = FONTS[e.target.selectedIndex];
-  backToWriting();
-  await document.fonts.load(fontCSS(font, font.size)).catch(() => {});
-  settings.font = font; settings.size = font.size;
+let statsFrom = 'main';   // the stats can be opened from a few places
+const stats = () => ({ label: 'STATS', help: 'Your streak, totals and records.', value: () => '>', opens: true, press: () => { statsFrom = menu.name; menu.show('stats'); } });
+const many = (n, one) => `${n.toLocaleString()} ${n === 1 ? one : one + 'S'}`;
+let told = {};   // what the end screen's buttons have to say for themselves
+
+let draft = '', untouched = true;   // the name being typed for a saved look
+let sureLook = 0;    // as below, for deleting one
+let sureUntil = 0;   // deleting takes two presses
+const UNITS = { time: 'MINUTES', words: 'WORDS', characters: 'CHARACTERS' };
+const GOALS = { time: 'TIME', words: 'WORDS', characters: 'CHARACTERS', none: 'NONE, JUST A CLOCK' };
+
+function pickFont(font, size = font.size) {
+  settings.font = font; settings.size = size;
   restyle();
-});
-const zoom = by => () => { settings.size = clamp(settings.size + by, 12, 48); restyle(); backToWriting(); };
-$('smaller').addEventListener('click', zoom(-2));
-$('larger').addEventListener('click', zoom(2));
-$('download').addEventListener('click', () => { if (started) download(); backToWriting(); });
-
-// Two clicks, so a stray one can't wipe the page. Undo brings the text back.
-let newTimer = null;
-const calmNew = () => { clearTimeout(newTimer); newTimer = null; $('new').textContent = 'New page'; };
-$('new').addEventListener('click', () => {
-  if (started && ink.value && newTimer === null) {
-    $('new').textContent = 'Clear it?';
-    newTimer = setTimeout(calmNew, 3000);
-    return;
-  }
-  calmNew();
-  backToWriting();
-  if (started && ink.value) { ink.select(); document.execCommand('delete'); savePage(); }
-});
-$('align').addEventListener('click', e => {
-  settings.centered = !settings.centered;
-  e.currentTarget.setAttribute('aria-pressed', settings.centered);
-  tube.clearBurnIn(); needsDraw = true; backToWriting();
-});
-$('typewriter').addEventListener('click', e => {
-  settings.typewriter = !settings.typewriter;
-  e.currentTarget.setAttribute('aria-pressed', settings.typewriter);
-  restyle(); backToWriting();
-});
-$('motion').addEventListener('click', e => {
-  settings.motion = !settings.motion;
-  e.currentTarget.setAttribute('aria-pressed', settings.motion);
-  backToWriting();
-});
-$('frame').addEventListener('click', e => {
-  settings.frame = !settings.frame;
-  e.currentTarget.setAttribute('aria-pressed', settings.frame);
-  restyle(); backToWriting();
-});
-$('degauss').addEventListener('click', () => { degaussAt = clock(); backToWriting(); });
-$('full').addEventListener('click', () => {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
-  backToWriting();
-});
-$('full').hidden = !document.fullscreenEnabled;   // also false when an embedding page forbids it
-
-let hideTimer;
-function hideBar() {
-  bar.classList.add('away');
-  if (!bar.matches(':hover, :focus-within')) screen.classList.add('writing');   // hides the pointer too
+  // The first time a font is used it may still be loading.
+  document.fonts.load(fontCSS(font, size)).catch(() => {}).then(restyle);
 }
-function showBar() {
-  bar.classList.remove('away');
-  screen.classList.remove('writing');
-  clearTimeout(hideTimer);
-  hideTimer = setTimeout(hideBar, 2500);
+
+const menu = new Menu({
+  main: () => ({ title: 'BLOONKY', aside: true, rows: [
+    { label: 'KEEP WRITING', help: 'Back to your page.', press: () => menu.close() },
+    session ? { label: 'STOP THE SESSION', help: session.readout(clock()), press: stopAndReview }
+            : go('WRITING SESSION', 'session', 'A timer, a goal, or Break Through mode.'),
+    go('PAGES', 'pages', 'Start a new page or go back to an old one.'),
+    stats(),
+    go('LOOK', 'look', 'Theme, font, focus and typewriter modes.'),
+    go('PICTURE', 'picture', 'Fine-tune the glow, scanlines and the rest.'),
+    go('SOUND', 'sound', 'Typing sounds and how loud they are.'),
+    { label: 'DOWNLOAD', help: 'Keep this page as a text file.', off: !started || !ink.value, press: () => { download(); menu.close(); } },
+    ...(document.fullscreenEnabled ? [{ label: 'FULL SCREEN', help: 'Fill the whole display.', value: () => document.fullscreenElement ? 'ON' : 'OFF',
+      press: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); } }] : []),
+    { label: 'DEGAUSS', help: 'Give the tube a good thump.', press: () => { menu.close(); degaussAt = clock(); Sounds.degauss(); } },
+  ] }),
+
+  session: () => {
+    const p = settings.plan, changed = () => saveLook(), goals = p.danger ? ['time', 'words', 'characters'] : Object.keys(GOALS);
+    if (!goals.includes(p.goal)) p.goal = 'time';
+    return { title: 'WRITING SESSION', back: 'main', rows: [
+      { label: 'MODE', value: () => p.danger ? 'BREAK THROUGH' : 'NO PRESSURE',
+        help: p.danger ? 'Stop typing and lose it all. Starts on a fresh page; your other pages are safe.' : 'Just you and a goal. Works on the page you\'re on.',
+        nudge: () => { p.danger = !p.danger; changed(); } },
+      { label: 'GOAL', value: () => GOALS[p.goal], help: 'What you\'re writing toward.', nudge: by => { p.goal = cycle(goals, p.goal, by); changed(); } },
+      ...(p.goal === 'none' ? [] : [{ label: 'HOW MUCH', value: () => `${p[p.goal]} ${p[p.goal] === 1 ? UNITS[p.goal].slice(0, -1) : UNITS[p.goal]}`,
+        help: touch ? 'Tap either side to change it.' : 'Left and right to change it, or type a number.',
+        nudge: by => {
+          const steps = STEPS[p.goal], now = p[p.goal];
+          p[p.goal] = by > 0 ? steps.find(n => n > now) || now : [...steps].reverse().find(n => n < now) || now;
+          changed();
+        },
+        digits: n => { p[p.goal] = clamp(n, 1, p.goal === 'time' ? 1440 : 999999); changed(); } }]),
+      ...(p.goal === 'time' ? [{ label: 'CLOCK', value: () => p.countUp ? 'COUNTS UP' : 'COUNTS DOWN', help: 'Time spent, or time left.', nudge: () => { p.countUp = !p.countUp; changed(); } }] : []),
+      ...(p.danger ? [{ label: 'PAUSE ALLOWED', value: () => `${p.grace} SECONDS`, help: 'Doubled at first, then tightens over 90 seconds.', nudge: by => { p.grace = cycle(GRACES, p.grace, by); changed(); } }] : []),
+      onOff('SHOW THE COUNT', 'readout', 'Off hides the clock and count until you move the mouse.'),
+      { label: 'BEGIN', help: 'The clock starts when you do.', press: beginSession },
+    ] };
+  },
+
+  pages: () => {
+    const sure = clock() < sureUntil, others = shelf();
+    return { title: 'PAGES', back: 'main', rows: [
+      { label: 'NEW PAGE', help: 'A blank page. This one goes in the list below.', press: () => { newPage(); menu.close(); } },
+      { label: sure ? 'REALLY DELETE IT?' : 'DELETE THIS PAGE', off: !started || !ink.value,
+        help: sure ? 'Press again to delete it for good.' : 'Asks once more before it goes.',
+        press: () => { if (sure) { sureUntil = 0; deletePage(); menu.close(); } else sureUntil = clock() + 5; } },
+      ...(others.length ? [{ label: 'OTHER PAGES', note: true }] : []),
+      ...others.map(p => ({
+        label: (p.text.match(/\S.*/) || ['BLANK'])[0].slice(0, 60),
+        value: () => `${new Date(p.when || 0).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase()}`,
+        help: `${countWords(p.text)} words. Open it; this page takes its place here.`,
+        press: () => { openPage(p.id); menu.close(); },
+      })),
+    ] };
+  },
+
+  look: () => ({ title: 'LOOK', back: 'main', rows: [
+    { label: 'THEME', value: () => settings.theme.name.toUpperCase(), help: isMine(settings.theme.name) ? 'One of yours.' : 'Each one is a different old monitor.', nudge: by => wear(cycle(everyTheme().map(t => t.name), settings.theme.name, by)) },
+    { label: 'FONT', value: () => settings.font.name.toUpperCase(), help: 'The menu follows along.', nudge: by => pickFont(cycle(FONTS, settings.font, by)) },
+    { label: 'TEXT SIZE', value: () => String(settings.size), help: 'How big your writing is.', nudge: by => { settings.size = clamp(settings.size + by * 2, 12, 48); restyle(); } },
+    { label: 'SIDE MARGINS', value: () => sideMargin() ? `${sideMargin()} ${sideMargin() === 1 ? 'INCH' : 'INCHES'}` : 'AUTOMATIC',
+      help: mostMargin() < 0.5 ? 'This window is too narrow for margins.' : touch ? 'Space on each side of your writing.' : 'Space on each side. Left and right, or type a number.',
+      nudge: by => { settings.margin = clamp(sideMargin() + by * 0.5, 0, mostMargin()); restyle(); },
+      digits: n => { settings.margin = Math.min(n, mostMargin()); restyle(); } },
+    go('COLORS', 'colors', 'Pick your own for the text and the background.'),
+    onOff('CENTER', 'centered', 'Center every line, or line them up on the left.', () => tube.clearBurnIn()),
+    onOff('TYPEWRITER', 'typewriter', 'Keep the line you\'re writing mid-screen.', restyle),
+    onOff('FOCUS', 'focus', 'Dim everything but the paragraph you\'re in.'),
+    onOff('MOTION', 'motion', 'Flicker, jitter and the moving scan beam.'),
+    onOff('MONITOR FRAME', 'frame', 'Show the plastic around the glass.', restyle),
+    { label: 'SAVE THIS LOOK', value: () => told.look || '>', opens: true, help: 'Keep these colors, sliders, font and margins as your own theme.', press: () => {
+      let n = 1;
+      while (isMine(`MY LOOK ${n}`)) n++;
+      draft = isMine(settings.theme.name) ? settings.theme.name : `MY LOOK ${n}`;
+      untouched = true;
+      menu.show('save');
+    } },
+    ...(isMine(settings.theme.name) ? [{ label: clock() < sureLook ? 'REALLY DELETE IT?' : 'DELETE THIS LOOK',
+      help: clock() < sureLook ? 'Press again to delete it for good.' : `Removes ${settings.theme.name} from your themes. Asks once more first.`,
+      press: () => { if (clock() < sureLook) { sureLook = 0; deletePreset(); told.look = 'DELETED'; } else sureLook = clock() + 5; } }] : []),
+  ] }),
+
+  save: () => {
+    const name = draft.trim(), taken = THEMES.some(t => t.name.toUpperCase() === name), ready = name && !taken;
+    const help = taken ? 'That\'s a built-in theme. Try another name.' : !name ? 'Give it a name first.' : isMine(name) ? `Replaces your ${name}.` : 'Adds it to your themes.';
+    const save = () => {
+      if (!ready) return;
+      told.look = savePreset(name) ? 'SAVED' : 'NO ROOM TO SAVE';
+      menu.show('look');
+    };
+    return { title: 'SAVE THIS LOOK', back: 'look', rows: [
+      { label: 'NAME', value: () => draft + '_', help: touch ? 'Tap to change it.' : ready ? `Type a name, then press Enter. ${help}` : help,
+        type: letter => {
+          draft = letter === null ? (untouched ? '' : draft.slice(0, -1)) : ((untouched ? '' : draft) + letter.toUpperCase()).trimStart().slice(0, 18);
+          untouched = false;
+        },
+        press: () => {
+          if (!touch) { save(); return; }
+          let typed = null;   // phones have no keyboard open here, so borrow the browser's own box
+          try { typed = prompt('Name this look', draft); } catch { /* not allowed inside some websites; the suggested name will do */ }
+          if (typed !== null) draft = typed.trim().toUpperCase().slice(0, 18);
+        } },
+      { label: 'SAVE', help, off: !ready, press: save },
+    ] };
+  },
+
+  picture: () => {
+    const { theme, tweaks } = settings;
+    return { title: `PICTURE: ${theme.name.toUpperCase()}`, back: 'main', rows: [
+      ...SLIDERS.map(([label, key, low, high, help]) => ({
+        label, help, level: () => (theme[key] - low) / (high - low),
+        setLevel: v => {
+          tweak(key, Number((low + v * (high - low)).toFixed(3)));
+          if (key === 'curvature') resize();
+          if (key === 'degrade') age(theme);
+        },
+      })),
+      { label: 'RESET THIS THEME', help: 'Put its sliders and colors back how they started.', off: !tweaks[theme.name],
+        press: () => { delete tweaks[theme.name]; settings.theme = themed(theme.name); restyle(); } },
+    ] };
+  },
+
+  colors: () => {
+    const { theme, tweaks } = settings, mine = tweaks[theme.name] || {}, faint = contrast(theme.text, theme.back) < 3;
+    const bar = (name, key, i, help) => ({
+      label: name, help: faint ? 'These two are close together, so it may be hard to read.' : help,
+      level: () => mixOf(key)[i],
+      setLevel: v => {
+        const hsl = [...mixOf(key)];
+        hsl[i] = v;
+        mixed[key] = { hex: toHex(hsl), hsl };
+        tweak(key, mixed[key].hex);
+      },
+      paint: v => { const hsl = [...mixOf(key)]; return toHex([[v, 1, 0.55], [hsl[0], v, 0.5], [hsl[0], hsl[1], v]][i]); },
+    });
+    const three = (what, key, name) => [
+      bar(`${what} COLOR`, key, 0, `Red round to violet, for ${name}.`),
+      bar(`${what} RICHNESS`, key, 1, 'Gray at one end, vivid at the other.'),
+      bar(`${what} BRIGHTNESS`, key, 2, 'Black at one end, white at the other.'),
+    ];
+    return { title: `COLORS: ${theme.name.toUpperCase()}`, back: 'look', rows: [
+      ...three('TEXT', 'text', 'your writing'), ...three('PAGE', 'back', 'the background'),
+      { label: 'RESET COLORS', help: 'Back to this theme\'s own colors.', off: !mine.text && !mine.back, press: () => {
+        const { text, back, ...rest } = mine;
+        if (Object.keys(rest).length) tweaks[theme.name] = rest; else delete tweaks[theme.name];
+        settings.theme = themed(theme.name); restyle();
+      } },
+    ] };
+  },
+
+  sound: () => ({ title: 'SOUND', back: 'main', rows: [
+    onOff('SOUNDS', 'sounds', 'Soft key taps, and a chime at your goal.', () => Sounds.key()),
+    { label: 'VOLUME', help: 'How loud everything is.', off: !settings.sounds, level: () => settings.volume,
+      setLevel: v => { settings.volume = v; if (!sliding) { saveLook(); Sounds.key(); } } },
+  ] }),
+
+  risk: () => {
+    const now = clock(), left = session && session.warning(now);
+    return { title: left ? `STILL THERE?  ${left}` : 'THE CLOCK IS RUNNING', aside: false, rows: [
+      { label: 'KEEP WRITING', help: 'This menu doesn\'t stop the clock.', press: () => menu.close() },
+      { label: 'SAVE AND STOP', help: 'Keeps what you\'ve written as your page.', press: stopAndReview },
+    ] };
+  },
+
+  done: () => {
+    const r = review, t = tally(pastSessions());
+    const rows = [
+      ...(saveFailed ? [{ label: 'NOT SAVED! DOWNLOAD IT NOW', help: 'This browser\'s storage is full or switched off.' }] : []),
+      { label: 'WRITTEN', value: () => many(r.words, 'WORD'), help: r.record ? 'Your biggest session yet!' : 'New words in this session.' },
+      { label: 'TIME', value: () => r.time, help: 'From your first key to the end.' },
+      ...(r.speed ? [{ label: 'SPEED', value: () => `${r.speed} A MINUTE`, help: 'Average words a minute, pauses and all.' }] : []),
+      { label: 'TODAY', value: () => many(t.today, 'WORD'), help: 'Every session today, added up.' },
+      ...(t.streak ? [{ label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row with a goal reached.' }] : []),
+      { label: 'KEEP WRITING', help: r.stopped ? 'Back to your page, with no clock running.' : touch ? 'Back to your page.' : 'Or just start typing.', press: () => menu.close() },
+      { label: 'COPY', value: () => told.copy || '', help: 'Puts the whole page on your clipboard.', off: !ink.value,
+        press: () => copyPage().then(ok => { told.copy = ok ? 'COPIED' : 'COULDN\'T COPY'; say(told.copy); needsDraw = true; }) },
+      { label: 'DOWNLOAD', value: () => told.download || '', help: 'Keeps the whole page as a text file.', off: !ink.value,
+        press: () => { download(); told.download = 'CHECK DOWNLOADS'; } },
+      { label: 'GO AGAIN', help: settings.plan.danger ? 'Same session, fresh page. This one stays in Pages.' : 'Same session, carrying on from here.', press: beginSession },
+      stats(),
+      { label: 'MAIN MENU', help: saveFailed ? 'Download your writing first!' : 'Your writing is saved.', press: () => menu.show('main') },
+    ];
+    const first = saveFailed ? 'DOWNLOAD' : r.stopped ? 'MAIN MENU' : 'KEEP WRITING';
+    return { title: r.record ? `${r.word} A NEW RECORD` : r.word, aside: false, back: r.stopped ? 'main' : undefined, start: rows.findIndex(row => row.label === first), rows };
+  },
+
+  stats: () => {
+    const t = tally(pastSessions()), hour = h => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' }).replace(/\s/g, ' ').toUpperCase();   // some browsers use a space these fonts don't have
+    return { title: 'STATS', back: statsFrom, rows: !t.sessions ? [{ label: 'NOTHING HERE YET', help: 'Finish a writing session and it\'ll show up.' }] : [
+      { label: 'ALL TIME', value: () => many(t.words, 'WORD'), help: 'Written in sessions, even the ones you lost.' },
+      { label: 'TODAY', value: () => many(t.today, 'WORD'), help: 'Since midnight.' },
+      { label: 'THIS WEEK', value: () => many(t.week, 'WORD'), help: 'Since Sunday.' },
+      { label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row with a goal reached.' },
+      { label: 'SHOWED UP', value: () => many(t.sessions, 'TIME'), help: 'Every session counts, even the ones you lost.' },
+      { label: 'BIGGEST', value: () => many(t.biggest, 'WORD'), help: 'Your biggest session.' },
+      { label: 'LONGEST', value: () => clockFace(t.longest), help: 'Your longest session.' },
+      ...(t.speed ? [{ label: 'USUAL SPEED', value: () => `${t.speed} A MINUTE`, help: 'Average words a minute, pauses and all.' }] : []),
+      ...(t.hour !== null ? [{ label: 'BEST HOUR', value: () => hour(t.hour), help: 'When most of your words get written.' }] : []),
+    ] };
+  },
+
+  lost: () => ({ title: 'SIGNAL LOST', aside: false, rows: [
+    { label: `${lost} GONE FOREVER`, note: true },
+    { label: 'TRY AGAIN', help: 'Same session, fresh page.', press: beginSession },
+    { label: 'CHANGE THE SESSION', help: 'Try a gentler goal or a longer pause.', press: () => menu.show('session') },
+    stats(),
+    { label: 'BACK TO MY PAGE', help: 'Your other writing is just as you left it.', press: () => menu.close() },
+  ] }),
+}, {
+  changed: () => { needsDraw = true; },
+  closed: () => { sureUntil = sureLook = 0; review = null; told = {}; lastActivity = clock(); backToWriting(); },
+  say,
+});
+
+function openMenu() {
+  menu.show(atRisk() ? 'risk' : review ? 'done' : 'main');
+  $('menu').focus({ preventScroll: true });   // so stray keys can't reach the page
 }
-ink.addEventListener('input', hideBar);
-bar.addEventListener('click', saveLook);
-window.addEventListener('pointermove', showBar);
-window.addEventListener('pointerdown', showBar);
+
+window.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (session && !e.repeat) session.alive(clock());
+  if (offAt) { if (!e.metaKey && !e.ctrlKey) e.preventDefault(); return; }
+  const shortcut = (e.metaKey || e.ctrlKey) && e.key === '/';   // Esc leaves full screen, so there's a second way in
+  // On the end screen, typing simply carries on with the page.
+  if (menu.name === 'done' && /^\S$/u.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) { menu.close(); return; }
+  if (shortcut || (e.key === 'Escape' && !menu.open && !e.repeat)) {
+    e.preventDefault(); e.stopPropagation();
+    if (menu.open) menu.close(); else openMenu();
+  } else if (menu.open && menu.key(e)) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+
+Sounds.setup(() => settings.sounds, () => settings.volume);
 
 // ---- Life cycle ----
 
 window.addEventListener('resize', resize);
+if (window.visualViewport) visualViewport.addEventListener('resize', () => { needsDraw = true; });
+document.addEventListener('fullscreenchange', () => { needsDraw = true; });
 screen.addEventListener('webglcontextlost', e => e.preventDefault());
 screen.addEventListener('webglcontextrestored', () => { tube.build(); needsDraw = true; });
 
@@ -807,7 +1600,7 @@ restore();
 document.fonts.load(fontCSS(settings.font, settings.size)).catch(() => {}).then(() => {
   resize();
   restyle();
-  showBar();
+  showHint();
   if (!embedded) backToWriting();   // don't grab the keyboard from the surrounding page
   requestAnimationFrame(tick);
 });

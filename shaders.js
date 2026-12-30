@@ -52,6 +52,8 @@ uniform float u_pixelScale;
 uniform float u_bezel;
 uniform float u_frameStep;
 uniform float u_overscan;
+uniform float u_collapse;
+uniform float u_alarm;
 
 float sq(float x) { return x * x; }
 
@@ -76,6 +78,20 @@ vec2 barrelDistort(vec2 uv, float curvature) {
 
 vec3 toDisplay(vec3 linear) {
     return pow(max(linear, vec3(0.0)), vec3(1.0 / 2.2));
+}
+
+float tvGlow = 0.0;
+
+vec2 switchOff(vec2 cuv) {
+    float fall = 1.0 - pow(1.0 - clamp(u_collapse / 0.45, 0.0, 1.0), 3.0);
+    vec2 size = vec2(1.0 - smoothstep(0.40, 0.80, u_collapse), 1.0 - fall);
+    size = max(size, vec2(0.0015, 0.003));
+    vec2 aspect = vec2(u_resolution.x / u_resolution.y, 1.0);
+    vec2 beyond = max(abs(cuv - 0.5) - size * 0.5, 0.0) * aspect;
+    float d = length(beyond);
+    tvGlow = (exp(-d * 160.0) * 0.9 + exp(-d * 18.0) * 0.22)
+           * smoothstep(0.10, 0.45, u_collapse) * (1.0 - smoothstep(0.80, 1.0, u_collapse));
+    return (cuv - 0.5) / size + 0.5;
 }
 
 vec4 shade() {
@@ -120,6 +136,12 @@ vec4 shade() {
         float leak = exp(-length(d) * 60.0);
         return vec4(u_textColor.rgb * u_backlightAmount * 0.05 * leak
                       + vec3(0.005), 1.0);
+    }
+
+    if (u_collapse > 0.0) {
+        cuv = switchOff(cuv);
+        if (cuv.x < 0.0 || cuv.x > 1.0 || cuv.y < 0.0 || cuv.y > 1.0)
+            return vec4(frameColor * frameMix, 1.0);
     }
 
     vec2 texel = 1.0 / u_resolution;
@@ -279,6 +301,10 @@ vec4 shade() {
         focusDim = mix(0.55, 1.0, inside);
     }
 
+    float light = smoothstep(0.35, 0.70, dot(u_backgroundColor.rgb, vec3(0.299, 0.587, 0.114)));
+    tight = max(tight - u_backgroundColor.rgb * light, 0.0);
+    halo  = max(halo  - u_backgroundColor.rgb * light, 0.0);
+
     vec3 color = base * focusDim
                  + tight * u_glowAmount * 1.4
                  + halo  * u_halation   * 1.1;
@@ -295,11 +321,14 @@ vec4 shade() {
     //     "memory" reads as the dominant on-screen content for a moment —
     //     this is the visual that ties degauss + burn-in together.
     vec3 burn = textureLod(persistTex, cuvStable, 0.0).rgb;
+    float ghost = textureLod(persistTex, cuvStable, 0.0).a;
     float burnBoost = 1.0 + degaussChaos * 4.5;
     // Burn-in stays at full intensity regardless of focus — phosphor
     // ghosts are a "history of what was bright," and dimming them produces
     // visible discontinuities as the cursor moves between paragraphs.
-    color += burn * u_textColor.rgb * u_burnInAmount * 0.65 * burnBoost;
+    color += burn * u_textColor.rgb * u_burnInAmount * 0.65 * burnBoost
+           + ghost * u_textColor.rgb * (sqrt(u_burnInAmount) * 0.80 + u_alarm * 0.45) * burnBoost * (1.0 - light);
+    color = mix(color, u_textColor.rgb, min(1.0, ghost * sqrt(u_burnInAmount) * 0.80 * burnBoost) * light);
 
     // 5) Ambient phosphor backlight — *very* subtle screen-fill in the text
     //    color. Heavy backlight makes the whole screen feel tinted; we want
@@ -440,7 +469,7 @@ vec4 shade() {
 
     // 9) Vignette
     vec2 vc = cuv * 2.0 - 1.0;
-    float vig = 1.0 - dot(vc, vc) * (u_bezel > 0.5 ? 0.55 : 0.40);
+    float vig = 1.0 - dot(vc, vc) * (u_bezel > 0.5 ? 0.55 : 0.40) * (1.0 - 0.5 * light);
     color *= clamp(vig, 0.0, 1.0);
 
     // 10) Film grain / noise — two layers:
@@ -479,10 +508,22 @@ vec4 shade() {
         color = mix(color, vec3(gray), desat);
     }
 
+    if (u_alarm > 0.0) {
+        float lum = max(color.r, max(color.g, color.b));
+        vec3 red = lum * mix(vec3(0.95, 0.08, 0.05), vec3(0.62, 0.03, 0.03), light);
+        red += vec3(0.05, 0.42, 0.30) * sq(sq(min(lum, 1.0))) * (1.0 - light);   // the letters stay white-hot
+        color = mix(color, red, min(1.0, sqrt(u_alarm) * 1.6));   // red even between beats
+        float edge = smoothstep(0.0, 1.4, dot(vc, vc));
+        color += vec3(0.36, 0.003, 0.010) * u_alarm * (0.30 + 0.70 * edge) * mix(1.0, scan, u_scanlineIntensity);
+    }
+
     return vec4(mix(color, frameColor, frameMix), 1.0);
 }
 
-void main() { fragColor = shade(); }
+void main() {
+    fragColor = shade();
+    fragColor.rgb += mix(u_textColor.rgb, vec3(1.0), 0.45) * tvGlow;
+}
 `,
 
 persistence: `#version 300 es
@@ -492,13 +533,22 @@ in vec2 v_uv;
 out vec4 fragColor;
 uniform sampler2D textTex;
 uniform sampler2D prevPersist;
+uniform sampler2D stampTex;
 uniform vec4 u_backgroundColor;
 uniform float u_burnInAmount;
 uniform float u_frameStep;
+uniform vec2 u_shift;
+uniform vec4 u_stampRect;
+uniform vec4 u_textColor;
+uniform float u_alarm;
+uniform float u_drift;
 
 vec4 shade() {
     vec3 cur  = textureLod(textTex, v_uv, 0.0).rgb;
-    vec3 prev = textureLod(prevPersist, v_uv, 0.0).rgb;
+    vec2 from = (v_uv - 0.5) * (1.0 - u_drift * u_frameStep) + 0.5 + u_shift;
+    vec4 before = textureLod(prevPersist, from, 0.0);
+    if (from.y < 0.0 || from.y > 1.0) before = vec4(0.0);
+    vec3 prev = textureLod(prevPersist, v_uv + u_shift, 0.0).rgb;
 
     // Map burnInAmount → decay per 1/24s, then scale by the real time since the
     // last frame so ghosts last equally long at 24, 30 and 60 fps.
@@ -514,7 +564,18 @@ vec4 shade() {
     vec3 decayed = max(vec3(0.0), prev * decay - vec3(0.004) * u_frameStep);
 
     vec3 result = max(curAboveBG, decayed);
-    return vec4(result, 1.0);
+    float halfLife = 0.4 + 5.0 * u_burnInAmount;   // seconds
+    float ghost = max(0.0, before.a * exp2(-u_frameStep / 24.0 / halfLife) - 0.002 * u_frameStep);
+    if (u_stampRect.z > 0.0) {
+        vec2 at = (from - u_stampRect.xy) / u_stampRect.zw;
+        if (at.x > 0.0 && at.x < 1.0 && at.y > 0.0 && at.y < 1.0)
+            ghost = max(ghost, textureLod(stampTex, at, 0.0).r);
+    }
+    if (u_alarm > 0.0) {
+        vec3 ink = abs(u_textColor.rgb - u_backgroundColor.rgb), here = abs(cur - u_backgroundColor.rgb);
+        ghost = max(ghost, min(1.0, (here.r + here.g + here.b) / max(ink.r + ink.g + ink.b, 0.05)) * u_alarm);
+    }
+    return vec4(result, ghost);
 }
 
 void main() { fragColor = shade(); }

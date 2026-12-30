@@ -4,35 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BLOONKY</title>
-<link rel="stylesheet" href="blinky.css">
+<link rel="stylesheet" href="blinky.css?v=11">
 </head>
 <body>
 <canvas id="screen"></canvas>
 <textarea id="ink" aria-label="Your writing" wrap="off" spellcheck="false"
           autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
 
-<div id="bar" role="toolbar" aria-label="Screen controls">
-  <button id="new" title="Start a blank page">New page</button>
-  <button id="download" title="Save your writing as a text file">Download</button>
-  <label>Theme <select id="theme"></select></label>
-  <label>Font <select id="font"></select></label>
-  <span class="group">
-    <button id="smaller" aria-label="Smaller text">A&minus;</button>
-    <button id="larger" aria-label="Larger text">A+</button>
-  </span>
-  <button id="align" aria-pressed="true">Center</button>
-  <button id="typewriter" aria-pressed="true" title="Keep the line you're writing mid-screen">Typewriter</button>
-  <button id="motion" aria-pressed="true" title="Flicker, jitter and the moving scan beam">Motion</button>
-  <button id="frame" aria-pressed="false" title="Show the monitor around the screen">Frame</button>
-  <button id="degauss">Degauss</button>
-  <button id="full">Full screen</button>
-  <span id="status" class="note">Saves as you type</span>
-</div>
+<!-- The menu is drawn on the screen itself. These take its keys and read it aloud. -->
+<div id="menu" role="application" aria-label="Menu" tabindex="-1"></div>
+<div id="said" role="status"></div>
 
 <p id="sorry" hidden>BLOONKY needs WebGL2 to draw its screen, and this browser doesn't have it switched on.
 Try an up-to-date version of Safari, Chrome, Edge or Firefox.</p>
 
-<script src="shaders.js"></script>
-<script src="blinky.js"></script>
+<script src="shaders.js?v=11"></script>
+<script src="session.js?v=11"></script>
+<script src="sounds.js?v=11"></script>
+<script src="menu.js?v=11"></script>
+<script src="blinky.js?v=11"></script>
 </body>
 </html>
