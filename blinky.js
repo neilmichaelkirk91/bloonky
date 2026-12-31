@@ -106,8 +106,6 @@ const THEMES = [
     backlightAmount: 0.05, chromaticAberration: 0.00, noiseAmount: 0.20, halation: 0.25,
     glowingLine: 0.00, horizontalSync: 0.00, glass: 0, tape: 0, help: 'White on black, with a little light around it.' },
 ];
-// The three behind the menu's title.
-const FAVORITES = ['FEZ', 'Nostromo', 'LIGHTHOUSE'];
 
 // How much the glass itself shows. 0.5 is the strength it was designed at.
 for (const theme of THEMES) {
@@ -346,6 +344,22 @@ class Page {
     for (let n = Math.max(0, this.lineAt(this.indexAt(0, 0))); n < this.lines.length && this.top(n) < this.height; n++) most = Math.max(most, this.lines[n].l.width);
     return most;
   }
+
+  /** A copy of part of the picture, and putting it back, see-through. */
+  cutOut({ x, y, w, h }) {
+    const canvas = document.createElement('canvas'), k = this.scale;
+    x -= 3; y -= 3; w += 6; h += 6;
+    canvas.width = Math.ceil(w * k); canvas.height = Math.ceil(h * k);
+    canvas.getContext('2d').drawImage(this.canvas, -Math.round(x * k), -Math.round(y * k));
+    return { canvas, x: Math.round(x * k) / k, y: Math.round(y * k) / k };
+  }
+  paste({ canvas, x, y }, alpha) {
+    const c = this.ctx;
+    c.save(); c.globalAlpha = alpha;
+    c.drawImage(canvas, x, y, canvas.width / this.scale, canvas.height / this.scale);
+    c.restore();
+  }
+
   /** Move the writing into the `clear` space beside or above the menu, keeping the
       line at `index` in view. No space: back to where it belongs. Returns whether it moved. */
   makeRoom(clear, index) {
@@ -654,6 +668,7 @@ let flow = 0, lastFlow = 0;     // how deep in flow the writer is: the picture w
 let bend = null;            // how curved the picture is right now
 let fresh = [];             // letters just typed, still hot: { at, born }
 let warming = { name: null, from: -9 };   // the menu on screen, and when it began to come up
+let leaving = null, menuBox = null;   // a menu fading away, and where it was last drawn
 let lighting = { row: null, from: -9 };   // the same for the row that's selected
 let notice = null;          // { text, until } shown on the status line
 let hinting = true;         // the status line shows everything, not just the count
@@ -793,9 +808,12 @@ function tick() {
   // who ask for less motion the curve just switches; the menu only fades, so it stays.
   const proper = properBend(), passed = Math.min(0.1, now - lastPulse);
   if (bend === null || calm.matches || Math.abs(proper - bend) < 0.0005) bend = proper; else bend += (proper - bend) * (1 - Math.exp(-passed * 12));
+  // A closed menu fades away over the page. The flat picture still shows it, so keep that part.
+  if (menu.open) leaving = null; else if (warming.name && menuBox && !offAt) leaving = { ...page.cutOut(menuBox), from: now };
+  if (leaving) { needsDraw = true; if (now - leaving.from > 0.5) leaving = null; }
   if (menu.name !== warming.name) { warming = { name: menu.name, from: now }; lighting = { row: menu.at, from: -9 }; }
   if (menu.at !== lighting.row) lighting = { row: menu.at, from: now };
-  const warm = menu.open ? Math.min(1, (now - warming.from) / 0.45) : 1, moving = bend !== proper || warm < 1;
+  const warm = menu.open ? Math.min(1, (now - warming.from) / 0.45) : 1, moving = bend !== proper || warm < 1 || !!leaving;
 
   // Typing shows at once; everything else waits for the next film frame.
   const filmFrame = Math.floor(now * FPS);
@@ -809,8 +827,10 @@ function tick() {
     page.faded = menu.open && !clear;
     page.draw(from, to, settings.focus && started && !page.faded ? at : null);
     drawStatus(page.ctx, now);
+    if (leaving) page.paste(leaving, (1 - clamp((now - leaving.from) / 0.5, 0, 1)) ** 1.5);
     if (menu.open) menu.draw(page.ctx, clearColors(), menuFont, touch, escWorks() ? '' : slashKey);
     tube.setPicture(page.canvas, page.scale);
+    menuBox = menu.box;
     needsDraw = false;
   }
 
@@ -874,7 +894,7 @@ document.addEventListener('fullscreenchange', async () => {
   try { await keys.lock(['Escape']); escOurs = !!document.fullscreenElement; } catch { /* the other keys still work */ }
   needsDraw = true;
 });
-let menuButton = null, counted = { text: null, words: 0 };
+let menuButton = null, aboutButton = null, counted = { text: null, words: 0 };
 
 /** The part of the flat picture that's in view, above any on-screen keyboard. */
 function view() {
@@ -899,6 +919,7 @@ function statusLine(now) {
     warning, notice: notice && notice.text,
     menu: touch ? 'MENU' : `${escWorks() ? 'ESC' : slashKey}: MENU`,
     flow: settings.readout ? glow : 0,
+    about: !session && (hinting || !started),
     count: count || (started ? `${words} ${words === 1 ? 'WORD' : 'WORDS'}` : ''),
     saved: saveFailed ? 'NOT SAVED! USE DOWNLOAD' : atRisk() ? 'NOT SAVED YET' : !started ? 'SAVES IN THIS BROWSER' : unsaved ? '' : 'SAVED',
   };
@@ -906,11 +927,26 @@ function statusLine(now) {
 
 function drawStatus(c, now) {
   const s = statusLine(now), { text, back } = clearColors(), v = view();
-  menuButton = null;
+  menuButton = aboutButton = null;
   c.save();
   c.textBaseline = 'middle'; c.textAlign = 'left';
   c.font = fontCSS(settings.font, 100);
   const ratio = c.measureText('ABCDEFGHIJKLMNOPQRSTUVWXYZ').width / 2600, natural = Math.min(22, 10.8 / ratio);
+  // Drawn as a key, so it reads as something to press. Returns where it can be pressed.
+  const key = (label, at, y, width, size) => {
+    const cell = size * ratio, h = size * 1.7, tall = Math.max(h, touch ? 44 : 0);
+    c.strokeStyle = c.fillStyle = text; c.lineWidth = Math.max(1.2, size / 13);
+    c.strokeRect(at - cell * 0.7, y - h * 0.42, width + cell * 1.4, h * 0.84);
+    c.fillText(label, at, y);
+    return { x: at - cell * 1.5, y: y - tall / 2, w: width + cell * 3, h: tall };
+  };
+  if (!menu.open && s.about) {
+    const label = 'WHAT IS BLOONKY?', size = Math.min(natural, v.width * 0.8 / ratio / label.length), h = size * 1.7;
+    c.font = fontCSS(settings.font, size);
+    const width = c.measureText(label).width, x = v.x + v.width * 0.99 - size * ratio * 1.5 - width, y = Math.max(v.y + h * 1.1, h * 1.2);
+    c.fillStyle = back; c.fillRect(x - size * ratio * 1.5, y - h / 2, width + size * ratio * 3, h);
+    aboutButton = key(label, x, y, width, size);
+  }
   if (!menu.open) {
     const FLOW = 'IN FLOW', parts = s.notice ? [s.menu, s.notice] : [s.menu, s.count, s.flow && FLOW, s.saved], words = parts.filter(Boolean);
     if (words.length) {
@@ -927,12 +963,9 @@ function drawStatus(c, now) {
       let at = x;
       for (const part of words) {
         const width = wide(part);
-        if (part === s.menu) {   // drawn as a key, so it reads as something to press
-          menuButton = { x: at - cell * 1.5, y: y - Math.max(h, touch ? 44 : 0) / 2, w: width + cell * 3, h: Math.max(h, touch ? 44 : 0) };
-          c.strokeStyle = text; c.lineWidth = Math.max(1.2, size / 13);
-          c.strokeRect(at - cell * 0.7, y - h * 0.42, width + cell * 1.4, h * 0.84);
-        }
-        c.globalAlpha = share(part) ** 2; c.fillText(part, at, y); c.globalAlpha = 1;
+        c.globalAlpha = share(part) ** 2;
+        if (part === s.menu) menuButton = key(part, at, y, width, size); else c.fillText(part, at, y);
+        c.globalAlpha = 1;
         at += (width + cell * 3) * share(part);
       }
     }
@@ -1609,6 +1642,7 @@ function flatPoint(e) {
   return [(x * pull * 0.5 + 0.5) * page.width, (y * pull * 0.5 + 0.5) * page.height];
 }
 
+const within = (b, x, y) => !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 let drag = null, sliding = false, swipe = null, clicks = 0, lastClick = { time: 0, x: 0, y: 0 };
 
 function unitAt(index) {
@@ -1632,7 +1666,7 @@ screen.addEventListener('pointerdown', e => {
   e.preventDefault();
   if (session) session.alive(clock());
   if (offAt) return;
-  const [x, y] = flatPoint(e), b = menuButton;
+  const [x, y] = flatPoint(e);
   if (menu.open) {
     const row = menu.screen.rows[menu.rowAt(x, y)];
     if (e.pointerType === 'touch' && !(row && row.level && menu.onTrack(x))) {   // could be a tap or a scroll
@@ -1641,7 +1675,8 @@ screen.addEventListener('pointerdown', e => {
     } else if (menu.down(x, y)) { sliding = true; screen.setPointerCapture(e.pointerId); }
     return;
   }
-  if (b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { openMenu(); return; }
+  if (within(menuButton, x, y)) { openMenu(); return; }
+  if (within(aboutButton, x, y)) { openMenu('about'); return; }
   if (!started) { ink.focus({ preventScroll: true }); return; }
   const near = Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 6;
   clicks = near && e.timeStamp - lastClick.time < 450 ? clicks + 1 : 1;
@@ -1663,7 +1698,7 @@ function pickUp(e) {
 }
 screen.addEventListener('pointermove', e => {
   if (!drag) {
-    const [x, y] = flatPoint(e), b = menuButton;
+    const [x, y] = flatPoint(e);
     if (swipe && swipe.page) {
       if (Math.abs(swipe.from - e.clientY) > 10) swipe.moved = true;
       if (swipe.moved) { if (page.scrollTo(page.scroll + swipe.y - y)) scrolled(); swipe.y = y; }
@@ -1672,7 +1707,7 @@ screen.addEventListener('pointermove', e => {
       if (Math.abs(swipe.y - y) > 10) swipe.moved = true;
       if (rows) { menu.wheel(rows); swipe.y -= rows * menu.box.rowH; }
     } else if (sliding) menu.drag(x); else if (menu.open && !swipe && e.pointerType !== 'touch') menu.hover(x, y);
-    screen.classList.toggle('pressable', menu.open ? menu.rowAt(x, y) >= 0 : !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    screen.classList.toggle('pressable', menu.open ? menu.rowAt(x, y) >= 0 : within(menuButton, x, y) || within(aboutButton, x, y));
     return;
   }
   const [a, b] = unitAt(page.indexAt(...flatPoint(e)));
@@ -1730,25 +1765,50 @@ const GOALS = { time: 'TIME', words: 'WORDS', characters: 'CHARACTERS', none: 'J
 /** The running session in two parts, such as ['04:53 LEFT', '15 WORDS']. */
 const progress = () => session ? session.readout(clock()).split('  ') : ['', ''];
 
-/** Hidden behind the title: three favorite looks, one press apart. */
-const favorites = {
-  label: 'FAVORITES', help: 'You found it. Three favorite looks, left and right.',
-  value: () => FAVORITES.includes(settings.theme.id) ? settings.theme.name.toUpperCase() : 'BLOONKY',
+/** Hidden behind the title: every look this person has saved, from both modes, one press apart. */
+const quickLooks = {
+  label: 'SAVED LOOKS',
+  get help() { return presets.length ? 'Your saved looks, left and right.' : 'Save a look in Vibe and it\'ll be here too.'; },
+  value: () => presets.some(p => p.id === settings.theme.id) ? settings.theme.name.toUpperCase() : 'BLOONKY',
   nudge: by => {
-    const at = FAVORITES.indexOf(settings.theme.id);
-    wear(FAVORITES[at < 0 ? (by > 0 ? 0 : FAVORITES.length - 1) : (at + by + FAVORITES.length) % FAVORITES.length]);
+    if (!presets.length) return;
+    const at = presets.findIndex(p => p.id === settings.theme.id);
+    wear(presets[at < 0 ? (by > 0 ? 0 : presets.length - 1) : (at + by + presets.length) % presets.length].id);
     menu.anchor = null;   // a different font needs different room
   },
 };
 
 const menu = new Menu({
-  main: () => ({ title: 'BLOONKY', aside: true, crown: favorites, rows: [
+  main: () => ({ title: 'BLOONKY', aside: true, crown: quickLooks, rows: [
     go('SESSION', 'session', 'A timer, a goal, or No Stopping.'),
     go('WRITING', 'writing', 'Pages, stats and downloads.'),
     go('VIBE', 'vibe', 'How it all looks and sounds.'),
     go('LAYOUT', 'layout', 'Text size, margins, focus and typewriter.'),
     ...(document.fullscreenEnabled ? [{ label: 'FULL SCREEN', help: 'Fill the whole display.', value: () => document.fullscreenElement ? 'ON' : 'OFF',
       press: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); } }] : []),
+  ] }),
+
+  // Behind the button at the top right of the screen.
+  about: () => ({ title: 'WHAT IS BLOONKY?', aside: false, rows: [], prose: [
+    'A quiet place to write. Old screens to capture your magic.',
+    `Just start typing. ${touch ? 'Tap MENU' : `Press ${escWorks() ? 'Esc' : slashKey}`} for the menu.`,
+    '',
+    { head: 'TWO WAYS TO WRITE' },
+    { term: 'NO PRESSURE', text: 'Set a timer or a word goal, or just run a clock. Stop whenever you like and save your work.' },
+    { term: 'NO STOPPING', text: 'Cures procrastination and/or writer\'s block. Pause too long and the screen glows red. Pause much longer than that and you lose everything.' },
+    '',
+    { head: 'FLOW' },
+    'Write for two minutes without a real pause and the screen warms up. That\'s you, in flow.',
+    '',
+    { head: 'TWO KINDS OF SCREEN' },
+    { term: 'CRT', text: 'Old monitors: glow, static, flicker.' },
+    { term: 'MANUSCRIPT', text: 'A calm page in a book font.' },
+    'Change it up in Vibe. Save your own looks.',
+    '',
+    { head: 'YOUR WRITING' },
+    'It saves by itself, only in this browser. No account, and nobody else can see it. Clearing your browser data erases it, so download what you love. Check out your stats to see how you\'re doing.',
+    '',
+    'Love, Neil',
   ] }),
 
   writing: () => ({ title: 'WRITING', back: 'main', rows: [
@@ -1965,8 +2025,8 @@ const menu = new Menu({
   say,
 });
 
-function openMenu() {
-  menu.show(session ? 'current' : review ? 'done' : 'main');
+function openMenu(name = session ? 'current' : review ? 'done' : 'main') {
+  menu.show(name);
   $('menu').focus({ preventScroll: true });   // so stray keys can't reach the page
 }
 

@@ -6,6 +6,10 @@
 // where paint gives a slider's bar its own colors, opens means it leads to another
 // screen, and type takes letters for a name (null for Backspace).
 
+//
+// A screen can also be something to read. Then it has `prose` instead of rows, a list of:
+//   'a paragraph', '' (a gap), { head: 'A HEADING' }, { term, text } (side by side if there's room)
+
 class Menu {
   /** screens: name → () => { title, back, rows, start, aside, crown }, where title is the
       way here ('VIBE > LOOK'), start is the row to begin on, aside says whether to keep
@@ -34,7 +38,7 @@ class Menu {
     this.top = 0;
     const { rows, start = 0, aside = this.aside } = this.screen;   // the rest stay where they were opened from
     this.aside = aside;
-    this.at = Math.min(this.remembered[name] ?? start, rows.length - 1);
+    this.at = Math.max(0, Math.min(this.remembered[name] ?? start, rows.length - 1));
     if (!this.usable(rows[this.at])) this.at = Math.max(0, rows.findIndex(r => this.usable(r)));
     this.speak(true);
     this.changed();
@@ -55,6 +59,7 @@ class Menu {
   row(at = this.at) { const { rows, crown } = this.screen; return at < 0 ? crown : rows[at]; }
   usable(row) { return !!row && !row.note && !row.off; }
   move(step) {
+    if (this.screen.prose) { this.wheel(step); return; }
     const { rows, crown } = this.screen, first = rows.findIndex(r => this.usable(r));
     this.typed = '';
     let to = Math.max(this.at, step < 0 ? 0 : -1);
@@ -64,7 +69,8 @@ class Menu {
     this.speak(); this.changed();
   }
   speak(title) {
-    const { title: name } = this.screen, row = this.row();
+    const { title: name, prose } = this.screen, row = this.row();
+    if (prose) this.say([name, ...prose.map(p => p.head || (p.term ? `${p.term}: ${p.text}` : p))].filter(Boolean).join(' '));
     if (row) this.say([title && name.split(' > ').pop(), row.label, row.value && row.value(), row.level && `${Math.round(row.level() * 100)}`, row.help].filter(Boolean).join('. '));
   }
 
@@ -118,7 +124,8 @@ class Menu {
       case 'Tab': this.move(e.shiftKey ? -1 : 1); break;
       case 'ArrowLeft': if (row) this.nudge(row, -1, e.repeat); break;
       case 'ArrowRight': if (row) this.nudge(row, 1, e.repeat); break;
-      case 'Enter': case ' ': if (row && !e.repeat) this.press(row); break;
+      case 'PageUp': case 'PageDown': if (this.screen.prose) this.wheel((e.key === 'PageUp' ? -1 : 1) * Math.max(1, this.box ? this.box.count - 2 : 1)); break;
+      case 'Enter': case ' ': if (this.screen.prose && !e.repeat) this.back(); else if (row && !e.repeat) this.press(row); break;
       case 'Escape': if (!e.repeat) this.back(); break;
       case 'Backspace': if (!e.repeat && this.screen.back) this.back(); break;
       default: return e.key.length === 1;   // letters go nowhere while the menu is up
@@ -130,7 +137,7 @@ class Menu {
 
   rowAt(x, y) {
     const b = this.box;
-    if (!b || x < b.x || x > b.x + b.w) return -1;
+    if (!b || this.screen.prose || x < b.x || x > b.x + b.w) return -1;
     const n = Math.floor((y - b.rowsY) / b.rowH);
     return n >= 0 && n < b.count ? this.top + n : -1;
   }
@@ -169,10 +176,11 @@ class Menu {
     this.changed();
   }
   wheel(step) {
-    const { rows } = this.screen, most = Math.max(0, rows.length - (this.box ? this.box.count : rows.length));
+    const { prose } = this.screen, rows = prose ? this.lines : this.screen.rows, most = Math.max(0, rows.length - (this.box ? this.box.count : rows.length));
     const top = Math.max(0, Math.min(most, this.top + step));
     if (top === this.top) return;
     this.top = top;
+    if (prose) { this.changed(); return; }
     this.at = Math.max(top, Math.min(top + this.box.count - 1, this.at));
     if (!this.usable(rows[this.at])) this.at = Math.max(0, rows.findIndex((r, i) => i >= top && this.usable(r)));
     this.changed();
@@ -185,6 +193,7 @@ class Menu {
       `textWidth`: the widest line of writing. The two sit side by side, mid-screen.
       Returns the clear space left for the writing, or null if there isn't enough. */
   place(c, view, cssFor, touch, textWidth) {
+    if (this.screen.prose) return this.placeProse(c, view, cssFor, touch);
     const { rows } = this.screen, COLUMNS = 40;
     const beside = this.aside && view.width >= 1000;   // or else along the bottom
     c.save();
@@ -217,9 +226,47 @@ class Menu {
     return below ? { x: view.x, y: view.y + gap, width: view.width, height: under } : null;
   }
 
+  /** The same for something to read: mid-screen, as large as fits, or scrolling if it can't. */
+  placeProse(c, view, cssFor, touch) {
+    const { prose } = this.screen, w = Math.round(Math.min(view.width * 0.92, 780)), pad = Math.min(30, w * 0.05), most = view.height * 0.94;
+    const width = string => c.measureText(string).width;
+    c.save();
+    c.font = cssFor(100);
+    const ratio = width('ABCDEFGHIJKLMNOPQRSTUVWXYZ') / 2600;
+    let size = Math.min(22, 12 / ratio), cell, rowH, head, foot;
+    for (;; size--) {
+      c.font = cssFor(size);
+      cell = size * ratio; rowH = Math.round(size * 1.4); head = size * 2.6; foot = size * 1.7;
+      const room = w - pad * 2, terms = Math.max(...prose.map(p => p.term ? width(p.term) : 0)) + cell * 2.5, beside = room - terms > cell * 26;
+      this.lines = [];
+      const wrap = (text, x, term) => {
+        let line = '';
+        const end = () => { this.lines.push({ text: line, x, term }); term = undefined; };
+        for (const word of text.split(' ')) {
+          const longer = line ? line + ' ' + word : word;
+          if (line && width(longer) > room - x) { end(); line = word; } else line = longer;
+        }
+        end();
+      };
+      for (const p of prose) {
+        if (p.head) this.lines.push({ term: p.head });
+        else if (!p.term) wrap(p, 0);
+        else if (beside) wrap(p.text, terms, p.term);
+        else { this.lines.push({}, { term: p.term }); wrap(p.text, 0); }
+      }
+      if (head + this.lines.length * rowH + foot <= most || size - 1 < 14) break;
+    }
+    c.restore();
+    const count = Math.max(1, Math.min(this.lines.length, Math.floor((most - head - foot) / rowH))), h = head + count * rowH + foot;
+    this.top = Math.max(0, Math.min(this.top, this.lines.length - count));
+    const x = Math.round(view.x + (view.width - w) / 2), y = Math.round(view.y + (view.height - h) / 2);
+    this.box = { x, y, w, h, rowsY: y + head + size * 0.4, rowH, count, size, cell, pad, head, foot, right: x + w - pad };
+    return null;
+  }
+
   /** Call place() first. `noEsc`: when Esc is taken, the shortcut that closes the menu instead. */
   draw(c, colors, cssFor, touch, noEsc) {
-    const { title, back, rows, crown } = this.screen;
+    const { title, back, rows, crown, prose } = this.screen;
     const { x, y, w, h, rowH, count, valueW, trackW, size, cell, pad, head, foot, right } = this.box;
     c.save();
 
@@ -228,7 +275,8 @@ class Menu {
     c.strokeStyle = c.fillStyle = text; c.lineWidth = line;
     c.strokeRect(x, y, w, h);
     c.beginPath(); c.moveTo(x, y + head - size * 0.5); c.lineTo(x + w, y + head - size * 0.5);
-    c.moveTo(x, y + h - foot + size * 0.5); c.lineTo(x + w, y + h - foot + size * 0.5); c.stroke();
+    if (!prose) { c.moveTo(x, y + h - foot + size * 0.5); c.lineTo(x + w, y + h - foot + size * 0.5); }
+    c.stroke();
 
     c.font = cssFor(size);
     c.textBaseline = 'middle';
@@ -255,7 +303,12 @@ class Menu {
     c.globalAlpha = 0.6; c.fillText(path, x + pad, middle); c.globalAlpha = 1;
     c.fillText(fit(here, room - c.measureText(path).width), x + pad + c.measureText(path).width, middle);
 
-    for (let i = 0; i < count; i++) {
+    if (prose) this.lines.slice(this.top, this.top + count).forEach((line, i) => {
+      const mid = this.box.rowsY + (i + 0.5) * rowH;
+      if (line.term) c.fillText(line.term, x + pad, mid);
+      if (line.text) { c.globalAlpha = 0.85; c.fillText(line.text, x + pad + line.x, mid); c.globalAlpha = 1; }
+    });
+    else for (let i = 0; i < count; i++) {
       const row = rows[this.top + i], top = this.box.rowsY + i * rowH, mid = top + rowH / 2;
       const chosen = this.top + i === this.at && this.usable(row);
       c.fillStyle = text;
@@ -298,7 +351,7 @@ class Menu {
       c.beginPath(); c.moveTo(cx - s, cy + (up ? s : -s) / 2); c.lineTo(cx + s, cy + (up ? s : -s) / 2); c.lineTo(cx, cy - (up ? s : -s) / 2); c.fill();
     };
     if (this.top > 0) arrow(this.box.rowsY - size * 0.22, true);
-    if (this.top + count < rows.length) arrow(y + h - foot + size * 0.22, false);
+    if (this.top + count < (prose ? this.lines : rows).length) arrow(this.box.rowsY + count * rowH + size * (prose ? 0.5 : 0.22), false);
 
     const row = this.row(), help = (row && row.help) || '';
     c.globalAlpha = 0.75;
