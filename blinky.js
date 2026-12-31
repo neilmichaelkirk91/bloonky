@@ -182,7 +182,9 @@ const settings = {
   drafts: {},   // crt and book → the unsaved look
   sizes: {},    // theme id → a text size picked for it
   flips: {},    // theme id → true when its page has been flipped between light and dark
-  plan: { danger: false, goal: 'time', time: 15, words: 500, characters: 2000, countUp: false, grace: 5, paste: false, erase: true },
+  plan: { danger: false, goal: 'time', time: 15, words: 500, characters: 2000, countUp: false, grace: 5, paste: false, strict: false },
+  background: 'off', backgroundLevel: 0.4,   // noise to write to
+  autocorrect: false,
 };
 
 // How much bigger the tube is than the window. With the monitor frame off, the
@@ -1047,9 +1049,9 @@ function savePage() {
 let lookStuck = false;   // an old save couldn't be brought up to date, so leave it alone
 function saveLook() {
   if (lookStuck) return;
-  const { theme, font, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan } = settings;
+  const { theme, font, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan, background, backgroundLevel, autocorrect } = settings;
   try {
-    store(LOOK_KEY, { version: 2, theme: theme.id, font: font.name, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan, usual });
+    store(LOOK_KEY, { version: 2, theme: theme.id, font: font.name, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan, background, backgroundLevel, autocorrect, usual });
   } catch { /* the look isn't worth interrupting anyone for */ }
 }
 
@@ -1368,11 +1370,14 @@ function restore() {
     if (margin === null || Number.isFinite(margin)) usual.margin = margin;
   }
   settings.font = FONTS.find(f => f.name === settings.theme.font); settings.size = settings.theme.size;
-  for (const key of ['centered', 'typewriter', 'motion', 'frame', 'focus', 'readout'])
+  for (const key of ['centered', 'typewriter', 'motion', 'frame', 'focus', 'readout', 'autocorrect'])
     if (typeof look[key] === 'boolean') settings[key] = look[key];
   if (Number.isFinite(look.margin)) settings.margin = clamp(look.margin, 0, 30);
   if (Number.isFinite(look.volume)) settings.volume = clamp(look.volume, 0, 1);
-  for (const key of ['danger', 'countUp', 'paste', 'erase']) if (typeof plan[key] === 'boolean') settings.plan[key] = plan[key];
+  if (Number.isFinite(look.backgroundLevel)) settings.backgroundLevel = clamp(look.backgroundLevel, 0, 1);
+  if (NOISES.some(([id]) => id === look.background)) settings.background = look.background;
+  if (plan.erase === false) settings.plan.strict = true;   // what Strict Mode used to be called
+  for (const key of ['danger', 'countUp', 'paste', 'strict']) if (typeof plan[key] === 'boolean') settings.plan[key] = plan[key];
   for (const key of ['time', 'words', 'characters']) if (plan[key] >= 1) settings.plan[key] = Math.min(999999, Math.floor(plan[key]));
   if (['time', 'words', 'characters', 'none'].includes(plan.goal)) settings.plan.goal = plan.goal;
   if (GRACES.includes(plan.grace)) settings.plan.grace = plan.grace;
@@ -1459,6 +1464,7 @@ function beginSession() {
   review = null;
   session = new Session({ danger, goal: danger && goal === 'none' ? 'time' : goal, amount: settings.plan[goal] || settings.plan.time, countUp, grace }, ink.value);
   session.id = newId();
+  loose = null; known = ink.value;
   announce('THE CLOCK STARTS WHEN YOU TYPE', Infinity);
 }
 let review = null;      // the finished session, until its end screen has been seen
@@ -1560,16 +1566,94 @@ window.addEventListener('keydown', e => {
 // ---- Typing ----
 
 // Sessions are for new words only, unless Allow Paste is on. Copying always works.
-// With Allow Delete off, what's written stays written.
-const noDeleting = () => session && !settings.plan.erase;
+// In Strict Mode only the latest word can be changed. It stays loose after the space,
+// until the next word begins.
+const strict = () => !!session && settings.plan.strict;
+let loose = null, known = '';   // where that word is, { from, to }, and the text it's in
+const isLoose = (from, to) => !!loose && from >= loose.from && to <= loose.to;
 const hasSelection = () => ink.selectionStart !== ink.selectionEnd;
 const letGo = () => select(ink.selectionEnd, ink.selectionEnd);
+const tooLate = () => announce('STRICT MODE: LATEST WORD ONLY', 3);
+
+/** Keep track of the loose word after any change to the text. */
+function follow(old, next, caret, replaced) {
+  let from = 0, end = 0;
+  const grown = next.length - old.length, shorter = Math.min(old.length, next.length);
+  while (from < shorter && old[from] === next[from]) from++;
+  while (end < shorter - from && old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
+  const start = grown > 0 ? Math.min(from, Math.max(0, caret - grown)) : from;   // a doubled letter could be either one
+  if (loose && start >= loose.from && start <= loose.to) loose.to = Math.max(loose.from, loose.to + grown);
+  else if (loose && replaced) { if (start < loose.from) { loose.from += grown; loose.to += grown; } }   // a correction further back
+  else if (grown > 0) loose = { from: start, to: caret };
+  if (!loose) return;
+  let word = loose.to;
+  while (word > 0 && /\s/.test(next[word - 1])) word--;
+  while (word > 0 && /\S/.test(next[word - 1])) word--;
+  loose.from = Math.min(Math.max(loose.from, word), loose.to);
+}
+
+/** What a delete key would take, kept to the loose word: { from, to }, and whether the
+    browser can be left to do it. */
+function reach(kind) {
+  const a = ink.selectionStart, b = ink.selectionEnd, text = ink.value;
+  if (a !== b) return { from: a, to: b, plain: true };
+  if (!loose || a < loose.from || a > loose.to) return { from: a, to: a };
+  if (/Content(Backward|$)/.test(kind)) return { from: a - 1, to: a, plain: true };
+  if (/Forward$/.test(kind)) return kind.includes('Content') ? { from: a, to: a + 1, plain: true } : { from: a, to: loose.to };
+  const piece = kind.includes('Word') && text.slice(loose.from, a).match(/(?:[\p{L}\p{M}\p{N}_'’]+|[^\s\p{L}\p{M}\p{N}_'’]+)\s*$/u);
+  return { from: piece ? a - piece[0].length : loose.from, to: a };
+}
+
+let mending = false;   // the page is being changed from here, not by the keyboard
+/** Swap part of the text, so that it can be undone if the browser allows. */
+function mend(from, to, text) {
+  const want = ink.value.slice(0, from) + text + ink.value.slice(to);
+  mending = true;
+  select(from, to);
+  try { document.execCommand(text ? 'insertText' : 'delete', false, text); } catch { /* done below */ }
+  if (ink.value !== want) ink.value = want;
+  mending = false;
+  select(from + text.length, from + text.length);
+}
+const changedBy = inputType => ink.dispatchEvent(new InputEvent('input', { inputType, bubbles: true }));
+
+let lastFix = null;               // the latest autocorrection, while Backspace can still take it back
+const leaveAlone = new Set();     // slips someone has put back on purpose
+function autocorrect() {
+  const caret = ink.selectionEnd, fix = Autocorrect.find(ink.value, caret, leaveAlone);
+  if (!fix) return;
+  const grown = fix.fixed.length - fix.was.length;
+  mend(fix.start, fix.end, fix.fixed);
+  select(caret + grown, caret + grown);
+  if (loose) loose = { from: Math.min(loose.from, fix.start), to: loose.to + grown };
+  lastFix = { ...fix, caret: caret + grown };
+}
+/** Backspace straight after an autocorrection puts back what was typed. */
+function takeBack() {
+  if (!lastFix || hasSelection() || ink.selectionEnd !== lastFix.caret) return false;
+  const { start, was, fixed, caret } = lastFix, end = start + fixed.length;
+  if (ink.value.slice(start, end) !== fixed) return false;
+  leaveAlone.add(was.toLowerCase().replace(/’/g, '\''));
+  mend(start, end, was);
+  select(caret + was.length - fixed.length, caret + was.length - fixed.length);
+  changedBy('insertReplacementText');
+  return true;
+}
+
 ink.addEventListener('beforeinput', e => {
   const kind = e.inputType || '';
+  if (mending) return;
+  if (kind === 'deleteContentBackward' && !composing && takeBack()) { e.preventDefault(); return; }
   // Corrections are fine, and so is a keyboard still making up its mind about a word.
-  if (noDeleting() && !composing && kind !== 'insertReplacementText') {
-    if (/^(delete|history)/.test(kind)) { e.preventDefault(); announce('NO DELETING IN A SESSION', 3); return; }
-    if (hasSelection()) { e.preventDefault(); letGo(); return; }   // typing over words would delete them
+  if (strict() && !composing && kind !== 'insertReplacementText') {
+    if (/^(history|deleteBy)/.test(kind)) { e.preventDefault(); tooLate(); return; }
+    if (/^delete/.test(kind)) {
+      const { from, to, plain } = reach(kind);
+      if (from >= to || !isLoose(from, to)) { e.preventDefault(); tooLate(); }
+      else if (!plain) { e.preventDefault(); mend(from, to, ''); changedBy(kind); }
+      return;
+    }
+    if (hasSelection() && !isLoose(ink.selectionStart, ink.selectionEnd)) { e.preventDefault(); letGo(); return; }   // typing over words would delete them
   }
   if (session && !settings.plan.paste && /^insertFrom(Paste|Drop|Yank)/.test(e.inputType)) { e.preventDefault(); announce('NO PASTING IN A SESSION', 3); }
 });
@@ -1577,11 +1661,24 @@ let composing = false;   // part-way through an accent or a Japanese word, say
 ink.addEventListener('compositionstart', () => { composing = true; });
 ink.addEventListener('compositionend', () => { composing = false; });
 ink.addEventListener('input', e => {
+  if (mending) return;
   byMouse = false;
   if (menu.open) menu.close();   // dictation and emoji pickers can get words past it
   started = true;
   const kind = e.inputType || '', real = /^insert/.test(kind) && /\S/.test(e.data || '');
   typed = true;
+  if (strict()) {
+    // Some phone keyboards delete without asking first. Put back anything they shouldn't have.
+    const keep = loose ? loose.from : known.length;
+    if (/^delete/.test(kind) && !composing && ink.value.slice(0, keep) !== known.slice(0, keep)) {
+      const caret = ink.selectionEnd + known.length - ink.value.length;
+      ink.value = known; select(caret, caret); tooLate();
+    }
+    follow(known, ink.value, ink.selectionEnd, kind === 'insertReplacementText');
+  }
+  lastFix = null;
+  if (settings.autocorrect && !touch && !composing && !e.isComposing && ((kind === 'insertText' && e.data === ' ') || kind === 'insertLineBreak' || kind === 'insertParagraph')) autocorrect();
+  known = ink.value;
   Sounds.key(session ? session.danger(clock()) : 0);
   if (session) {
     session.changed(clock(), ink.value, real);
@@ -1598,7 +1695,7 @@ ink.addEventListener('keydown', e => {
   if (e.isComposing) return;
   byMouse = false;
   const cmd = mac ? e.metaKey : e.ctrlKey;
-  if (noDeleting() && hasSelection() && !e.metaKey && !e.ctrlKey && (e.key.length === 1 || ['Enter', 'Tab', 'Dead', 'Process'].includes(e.key))) letGo();   // so the letter lands after them
+  if (strict() && hasSelection() && !isLoose(ink.selectionStart, ink.selectionEnd) && !e.metaKey && !e.ctrlKey && (e.key.length === 1 || ['Enter', 'Tab', 'Dead', 'Process'].includes(e.key))) letGo();   // so the letter lands after them
   if (e.key === 'Tab' && !e.shiftKey && !cmd && !e.altKey) {
     e.preventDefault();
     document.execCommand('insertText', false, '\t');   // unlike setting .value, this can be undone
@@ -1748,6 +1845,14 @@ const onOff = (label, key, help, after = () => {}) => {
   const flip = () => { settings[key] = !settings[key]; after(); saveLook(); };
   return { label, help, value: () => settings[key] ? 'ON' : 'OFF', nudge: flip };
 };
+const NOISES = [['off', 'OFF'], ['brown', 'BROWN NOISE'], ['pink', 'PINK NOISE'], ['rain', 'RAIN'], ['storm', 'STORM'], ['hum', 'TUBE HUM']];
+const playBackground = opening => Sounds.background(settings.background, settings.backgroundLevel, opening);
+/** Phones have a better autocorrect of their own, so there the switch lets it through. */
+function keyboardHelp() {
+  const on = settings.autocorrect && touch;
+  ink.spellcheck = on;
+  for (const [name, value] of [['autocorrect', 'on'], ['autocomplete', 'on'], ['autocapitalize', 'sentences']]) ink.setAttribute(name, on ? value : 'off');
+}
 const SPACE = { label: '', note: true };   // an empty row, to set parts of a menu apart
 const go = (label, to, help) => ({ label, help, value: () => '>', opens: true, press: () => menu.show(to) });
 
@@ -1831,9 +1936,13 @@ const menu = new Menu({
       { label: 'FONT', value: () => settings.font.name.toUpperCase(), help: 'Text size is in Layout.', nudge: by => pickFont(cycle(FONTS, settings.font, by)) },
       go('COLORS', 'colors', 'Text and background.'),
       go('PICTURE', 'picture', 'Glow, scanlines, motion and the frame.'),
-      { label: 'SOUND', help: 'Soft key taps and a chime. 0 is off.', level: () => settings.volume,
+      { label: 'SOUND', help: 'Keys, menus and a chime. 0 is off.', level: () => settings.volume,
         setLevel: v => { settings.volume = v; if (!sliding) { saveLook(); Sounds.key(); } },
         press: () => { settings.volume = settings.volume ? 0 : 0.6; saveLook(); Sounds.key(); } },
+      { label: 'BACKGROUND', value: () => NOISES.find(([id]) => id === settings.background)[1], help: 'Something steady to write to.',
+        nudge: by => { settings.background = cycle(NOISES.map(([id]) => id), settings.background, by); playBackground(); saveLook(); } },
+      ...(settings.background === 'off' ? [] : [{ label: 'VOLUME', help: 'How loud the background is.', level: () => settings.backgroundLevel,
+        setLevel: v => { settings.backgroundLevel = v; playBackground(); if (!sliding) saveLook(); } }]),
       ...(theme.draft ? [{ label: 'SAVE LOOK', value: () => told.full ? 'NO ROOM TO SAVE' : '>', opens: true, help: 'Name it and keep it in My Looks.', press: () => {
         const from = byId(theme.base);
         let n = 1;
@@ -1879,7 +1988,7 @@ const menu = new Menu({
       ...(p.danger ? [{ label: 'PAUSE LIMIT', value: () => `${p.grace} SECONDS`, help: 'Then it glows red. Five seconds later, it\'s all gone.', nudge: by => { p.grace = cycle(GRACES, p.grace, by); changed(); } }] : []),
       onOff('WORD COUNT', 'readout', 'Off hides the clock too. Move the mouse to peek.'),
       { label: 'ALLOW PASTE', value: () => p.paste ? 'ON' : 'OFF', help: 'Off means you type every word. Copying still works.', nudge: () => { p.paste = !p.paste; changed(); } },
-      { label: 'ALLOW DELETE', value: () => p.erase ? 'ON' : 'OFF', help: 'Off means no going back. No deleting, no undo.', nudge: () => { p.erase = !p.erase; changed(); } },
+      { label: 'STRICT MODE', value: () => p.strict ? 'ON' : 'OFF', help: 'On means you can only fix your latest word.', nudge: () => { p.strict = !p.strict; changed(); } },
       { label: 'BEGIN', help: 'The clock starts when you type.', press: beginSession },
     ] };
   },
@@ -1910,6 +2019,7 @@ const menu = new Menu({
     onOff('CENTER', 'centered', 'Off lines everything up on the left.', () => tube.clearBurnIn()),
     onOff('TYPEWRITER', 'typewriter', 'Keeps your line mid-screen.', restyle),
     onOff('FOCUS', 'focus', 'Dims all but your paragraph.'),
+    onOff('AUTOCORRECT', 'autocorrect', touch ? 'Lets your keyboard fix slips.' : 'Fixes slips like "teh". Backspace puts them back.', keyboardHelp),
   ] }),
 
   save: () => {
@@ -2020,10 +2130,16 @@ const menu = new Menu({
   ] }),
 }, {
   keep: ['main', 'writing', 'vibe'],
-  changed: () => { needsDraw = true; },
+  changed: () => { needsDraw = true; hum(); },
   closed: () => { sureUntil = sureLook = 0; if (review && review.seen) review = null; told = {}; lastActivity = clock(); backToWriting(); },
   say,
 });
+
+/** The tube answers as you move: a touch lower with each row down and each menu in. */
+function hum() {
+  const deep = menu.open ? menu.screen.title.split(' > ').length - (menu.name === 'main') : 0;
+  Sounds.hum(menu.open ? -0.35 * Math.min(menu.at, 16) - 1.5 * deep : -5);
+}
 
 function openMenu(name = session ? 'current' : review ? 'done' : 'main') {
   menu.show(name);
@@ -2054,6 +2170,8 @@ screen.addEventListener('webglcontextlost', e => e.preventDefault());
 screen.addEventListener('webglcontextrestored', () => { tube.build(); needsDraw = true; });
 
 restore();
+playBackground(true);
+keyboardHelp();
 document.fonts.load(fontCSS(settings.font, settings.size)).catch(() => {}).then(() => {
   resize();
   restyle();
