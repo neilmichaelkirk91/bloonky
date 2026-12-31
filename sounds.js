@@ -149,14 +149,13 @@ const Sounds = (() => {
   function wind() {
     const tone = ctx.createBiquadFilter(), gain = ctx.createGain();
     tone.type = 'lowpass'; tone.frequency.value = 620; gain.gain.value = 0;
-    const parts = [[1, 1], [2.003, 0.55], [2.997, 0.22]].map(([times, level]) => {   // a hair out of tune, so it's warm
+    for (const [times, level] of [[1, 1], [2, 0.55], [3, 0.22]]) {   // one note, with a little body to it
       const part = ctx.createOscillator(), share = ctx.createGain();
-      part.type = 'triangle'; share.gain.value = level;
+      part.type = 'triangle'; part.frequency.value = 116 * times; share.gain.value = level;
       part.connect(share).connect(tone); part.start();
-      return { part, times };
-    });
+    }
     tone.connect(gain).connect(ctx.destination);
-    coil = { parts, gain: gain.gain };
+    coil = gain.gain;
   }
 
   return {
@@ -174,17 +173,16 @@ const Sounds = (() => {
       settling = setTimeout(() => { settling = 0; settle(); }, 160);
     },
     get playing() { return bed && bed.kind; },
-    /** A light, warm hum that swells and fades, for moving through a menu. `step` is
-        how far from its usual note, in semitones. Moving again just keeps it up. */
-    hum(step = 0) {
+    /** One faint, warm tone that swells and fades, for moving through a menu. It's
+        always the same note, and moving again just keeps it up. */
+    hum() {
       if (!ready() || volume() <= 0) return;
       if (!coil) wind();
-      const now = ctx.currentTime, { parts, gain } = coil;
-      for (const { part, times } of parts) part.frequency.setTargetAtTime(116 * times * 2 ** (step / 12), now, 0.035);
-      gain.cancelScheduledValues(now);
-      gain.setValueAtTime(gain.value, now);
-      gain.setTargetAtTime(0.045 * volume(), now, 0.03);
-      gain.setTargetAtTime(0, now + 0.1, 0.16);
+      const now = ctx.currentTime;
+      coil.cancelScheduledValues(now);
+      coil.setValueAtTime(coil.value, now);
+      coil.setTargetAtTime(0.032 * volume(), now, 0.03);
+      coil.setTargetAtTime(0, now + 0.1, 0.16);
     },
     /** A soft tap: a puff of filtered noise with no note in it. It gets a little
         brighter with the danger, 0 to 1. */

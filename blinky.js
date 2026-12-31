@@ -1047,12 +1047,14 @@ function savePage() {
   }
 }
 let lookStuck = false;   // an old save couldn't be brought up to date, so leave it alone
+/** Everything someone has chosen. */
+function choices() {
+  const { theme, font, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan, background, backgroundLevel, autocorrect } = settings;
+  return { version: 2, theme: theme.id, font: font.name, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan, background, backgroundLevel, autocorrect, usual };
+}
 function saveLook() {
   if (lookStuck) return;
-  const { theme, font, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan, background, backgroundLevel, autocorrect } = settings;
-  try {
-    store(LOOK_KEY, { version: 2, theme: theme.id, font: font.name, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan, background, backgroundLevel, autocorrect, usual });
-  } catch { /* the look isn't worth interrupting anyone for */ }
+  try { store(LOOK_KEY, choices()); } catch { /* the look isn't worth interrupting anyone for */ }
 }
 
 function showPage(saved) {
@@ -1089,6 +1091,16 @@ function cleanLook(p) {
   return { ...look, from: RENAMED[p.from] || p.from || THEMES[0].name, mine: true };
 }
 const asPreset = p => ({ ...cleanLook(p), name: p.name, id: myId(p.name) });
+/** Adds a look to the list and returns its id. One just like it is left as it is, and
+    a different one with the same name stays too: the new one gets a number. */
+function addLook(list, made, called) {
+  for (let n = 1; ; n++) {
+    const name = called.slice(0, n > 1 ? 16 : 18).trim() + (n > 1 ? ` ${n}` : ''), next = asPreset({ ...made, name }), there = list.find(p => p.name === name);
+    if (there && JSON.stringify(there) !== JSON.stringify(next)) continue;
+    if (!there) list.push(next);
+    return next.id;
+  }
+}
 function loadPresets() {
   const list = stored(PRESET_KEY);
   presets = (Array.isArray(list) ? list : []).filter(p => p && typeof p.name === 'string' && p.name).map(asPreset);
@@ -1311,13 +1323,10 @@ function bringForward(look) {
     if (any && size) found.size = size;
     return { found, any, size: size !== from.size ? size : null };
   };
-  const add = (made, called) => {   // returns the id of the new look
-    for (let n = 1; ; n++) {
-      const name = `MY ${called.toUpperCase()}`.slice(0, n > 1 ? 16 : 18).trim() + (n > 1 ? ` ${n}` : ''), next = asPreset({ ...made, name }), there = list.find(p => p.name === name);
-      if (there && JSON.stringify(there) !== JSON.stringify(next)) continue;
-      if (!there) { list.push(next); changed = true; }
-      return next.id;
-    }
+  const add = (made, called) => {
+    const before = list.length, id = addLook(list, made, `MY ${called.toUpperCase()}`);
+    if (list.length > before) changed = true;
+    return id;
   };
   /** Whatever was wearing the old one wears the new one. The preset is still there to go back to. */
   const move = (was, now, kind) => {
@@ -1353,9 +1362,23 @@ function bringForward(look) {
 }
 
 function restore() {
-  const saved = stored(LOOK_KEY), look = saved && typeof saved === 'object' ? saved : {}, plan = look.plan || {};
+  const saved = stored(LOOK_KEY), look = saved && typeof saved === 'object' ? saved : {};
   loadPresets();
   if (!look.version) bringForward(look);
+  putOn(look);
+  showPage(stored(PAGE_KEY));
+  // First time here: open on Ishimura. Saved right away, so it's still on next time.
+  if (!stored(LOOK_KEY) && !stored(PAGE_KEY)) {
+    rememberUsual();
+    const theme = settings.theme = themed('Ishimura');
+    settings.font = FONTS.find(f => f.name === theme.font); settings.size = theme.size;
+    settings.motion = !!theme.motion;
+    saveLook();
+  }
+}
+/** Takes on a set of saved choices, leaving out anything odd. */
+function putOn(look) {
+  const plan = look.plan || {};
   for (const kind of ['crt', 'book']) {
     const draft = look.drafts && look.drafts[kind];
     if (draft && typeof draft === 'object') settings.drafts[kind] = { ...cleanLook(draft), base: draft.base, id: `new:${kind}`, name: 'UNSAVED', draft: true };
@@ -1381,16 +1404,74 @@ function restore() {
   for (const key of ['time', 'words', 'characters']) if (plan[key] >= 1) settings.plan[key] = Math.min(999999, Math.floor(plan[key]));
   if (['time', 'words', 'characters', 'none'].includes(plan.goal)) settings.plan.goal = plan.goal;
   if (GRACES.includes(plan.grace)) settings.plan.grace = plan.grace;
-  showPage(stored(PAGE_KEY));
-  // First time here: open on Ishimura. Saved right away, so it's still on next time.
-  if (!stored(LOOK_KEY) && !stored(PAGE_KEY)) {
-    rememberUsual();
-    const theme = settings.theme = themed('Ishimura');
-    settings.font = FONTS.find(f => f.name === theme.font); settings.size = theme.size;
-    settings.motion = !!theme.motion;
-    saveLook();
-  }
 }
+
+// ---- A link to another computer ----
+//
+// Looks and settings can travel in a link, after its #. Browsers never send that part
+// to a website, so they still go nowhere but where the link does. Writing and stats
+// stay out of it. Opening one asks first, and never replaces a look that's there.
+
+const LINK = '#look=';
+let gift = null;   // what a link brought, waiting for an answer: { looks, choices }
+
+/** The address that carries everything. An unsaved look goes along as a saved one. */
+function linkToHere() {
+  const { drafts, theme, centered, margin, motion } = settings, { drafts: _, ...chosen } = choices();
+  const all = [...presets, ...Object.values(drafts).map(d => ({ ...d, name: 'MY LOOK', ...(d.id === theme.id ? { centered, margin, motion } : {}) }))];
+  const looks = all.map(({ mine, draft, base, ...look }) => {
+    const plain = cleanLook({ from: look.from });   // only what's different, to keep the link short
+    for (const key in look) if (key !== 'from' && key !== 'font' && key !== 'size' && look[key] === plain[key]) delete look[key];
+    return look;
+  });
+  let bytes = '';
+  for (const b of new TextEncoder().encode(JSON.stringify({ looks, choices: chosen }))) bytes += String.fromCharCode(b);
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);   // a copy being worked on: nobody else can open that
+  return (local ? document.querySelector('meta[property="og:url"]').content : new URL('./', document.baseURI).href) + LINK + btoa(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+/** Reads the link this page was opened with, if it was one, and asks what to do with it. */
+function readLink() {
+  if (!location.hash.startsWith(LINK)) return;
+  const code = location.hash.slice(LINK.length);
+  try { history.replaceState(null, '', location.href.split('#')[0]); } catch { /* only so that a reload doesn't ask again */ }
+  if (session) { announce('OPEN THAT LINK AFTER YOUR SESSION'); return; }
+  try {
+    const object = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    const { looks, choices: chosen } = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(code.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
+    if (!Array.isArray(looks) || object(chosen) !== chosen) throw new Error('not one of ours');
+    gift = { choices: chosen, looks: looks.map(object).filter(p => typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim()).slice(0, 200)
+      .map(p => ({ ...p, name: p.name.replace(/[\u0000-\u001f]/g, ' ').trim(), from: THEMES.some(t => (t.from || t.id) === p.from) ? p.from : undefined })) };
+  } catch { announce('THAT LINK IS INCOMPLETE. TRY COPYING IT AGAIN'); return; }
+  openMenu('gift');
+}
+/** Keeps the looks from the link and, if they're wanted, its settings. Returns whether there was room. */
+function acceptGift(everything) {
+  const { looks, choices: theirs } = gift, ids = {}, object = v => v && typeof v === 'object' ? v : {};
+  loadPresets();
+  const list = [...presets], had = new Set(list.map(p => p.id));
+  for (const look of looks) ids[look.id] = addLook(list, look, look.name);
+  try { if (list.length > presets.length) store(PRESET_KEY, list); } catch { return false; }
+  loadPresets();
+  // Sizes and flipped pages are kept by id, and a look may have a new one here.
+  for (const key of ['sizes', 'flips']) for (const [was, value] of Object.entries(object(theirs[key]))) {
+    const now = Object.hasOwn(ids, was) ? ids[was] : was;
+    if (everything ? byId(now) : list.some(p => p.id === now) && !had.has(now)) settings[key][now] = value;
+  }
+  if (everything) {
+    rememberUsual();
+    const here = id => Object.hasOwn(ids, id) ? ids[id] : id, lastOf = { ...settings.lastOf };
+    for (const [key, id] of Object.entries(object(theirs.lastOf))) if (byId(here(id))) lastOf[key] = here(id);
+    if (theirs.margin === null) settings.margin = null;
+    for (const key in usual) delete usual[key];
+    putOn({ ...theirs, theme: here(theirs.theme), lastOf, drafts: null, sizes: null, flips: null });
+    keyboardHelp(); playBackground();
+    document.fonts.load(fontCSS(settings.font, settings.size)).catch(() => {}).then(restyle);
+  }
+  restyle();
+  gift = null;
+  return true;
+}
+window.addEventListener('hashchange', readLink);   // pasted into a tab that was already here
 
 // Another tab saved: follow it, so the two never overwrite each other. During
 // No Stopping this tab keeps its own words and catches up afterwards.
@@ -1541,11 +1622,11 @@ function downloadAll() {
   saveFile(`BLOONKY ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
     [`Everything in BLOONKY, ${day(now)}`, ...pages.map((p, i) => `======== PAGE ${i + 1} OF ${pages.length}${p.when ? `, ${day(p.when)}` : ''} ========\n\n${p.text}`)].join('\n\n\n') + '\n');
 }
-/** Puts the page on the clipboard. Returns whether it worked. */
-async function copyPage() {
-  try { await navigator.clipboard.writeText(ink.value); return true; } catch { /* not allowed inside some websites */ }
+/** Puts something on the clipboard. Returns whether it worked. */
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* not allowed inside some websites */ }
   const box = document.createElement('textarea'), before = document.activeElement;
-  box.value = ink.value; box.readOnly = true;
+  box.value = text; box.readOnly = true;
   box.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
   document.body.append(box);
   box.select();
@@ -1954,6 +2035,19 @@ const menu = new Menu({
       ...(theme.mine && !theme.draft ? [{ label: clock() < sureLook ? 'REALLY DELETE?' : 'DELETE LOOK',
         help: clock() < sureLook ? 'Press again to delete it for good.' : `Removes ${theme.name} for good. Asks once more first.`,
         press: () => { if (clock() < sureLook) { sureLook = 0; deletePreset(); } else sureLook = clock() + 5; } }] : []),
+      { label: 'COPY LINK', value: () => clock() < (told.linkUntil || 0) ? told.link : '', help: 'Open it on another computer to get your looks and settings there.',
+        press: () => copy(linkToHere()).then(ok => { told.link = ok ? 'COPIED' : 'COULDN\'T COPY'; told.linkUntil = clock() + 5; say(told.link); needsDraw = true; }) },
+    ] };
+  },
+
+  // What a link from another computer opens onto.
+  gift: () => {
+    const n = gift ? gift.looks.length : 0, full = told.full ? 'NO ROOM TO SAVE' : '';
+    const take = everything => { told.full = !acceptGift(everything); if (!told.full) { menu.close(); announce(everything ? 'ALL SET' : 'ADDED TO MY LOOKS IN VIBE'); } };
+    return { title: n ? 'LOOKS FROM A LINK' : 'SETTINGS FROM A LINK', aside: false, rows: [
+      { label: 'USE EVERYTHING', value: () => full, help: `${n ? `Adds ${n} ${n === 1 ? 'look' : 'looks'} and uses these settings.` : 'Uses these settings.'} Your writing stays put.`, press: () => take(true) },
+      ...(n ? [{ label: 'JUST THE LOOKS', value: () => full || many(n, 'LOOK'), help: 'Adds them to My Looks. Nothing else changes.', press: () => take(false) }] : []),
+      { label: 'NO THANKS', help: 'Leaves everything as it is.', press: () => menu.close() },
     ] };
   },
 
@@ -2094,7 +2188,7 @@ const menu = new Menu({
       ...(t.streak ? [{ label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row you hit a goal.' }] : []),
       SPACE, SPACE,
       { label: 'COPY', value: () => told.copy || '', help: 'The whole page, to your clipboard.', off: !ink.value,
-        press: () => copyPage().then(ok => { told.copy = ok ? 'COPIED' : 'COULDN\'T COPY'; say(told.copy); needsDraw = true; }) },
+        press: () => copy(ink.value).then(ok => { told.copy = ok ? 'COPIED' : 'COULDN\'T COPY'; say(told.copy); needsDraw = true; }) },
       { label: 'DOWNLOAD', value: () => told.download || '', help: 'The whole page as a text file.', off: !ink.value,
         press: () => { download(); told.download = 'CHECK DOWNLOADS'; } },
       { label: 'RESTART', help: settings.plan.danger ? 'Same session, fresh page. This one stays in Pages.' : 'Same session again. Your writing stays.', press: beginSession },
@@ -2130,16 +2224,10 @@ const menu = new Menu({
   ] }),
 }, {
   keep: ['main', 'writing', 'vibe'],
-  changed: () => { needsDraw = true; hum(); },
+  changed: () => { needsDraw = true; Sounds.hum(); },
   closed: () => { sureUntil = sureLook = 0; if (review && review.seen) review = null; told = {}; lastActivity = clock(); backToWriting(); },
   say,
 });
-
-/** The tube answers as you move: a touch lower with each row down and each menu in. */
-function hum() {
-  const deep = menu.open ? menu.screen.title.split(' > ').length - (menu.name === 'main') : 0;
-  Sounds.hum(menu.open ? -0.35 * Math.min(menu.at, 16) - 1.5 * deep : -5);
-}
 
 function openMenu(name = session ? 'current' : review ? 'done' : 'main') {
   menu.show(name);
@@ -2177,6 +2265,7 @@ document.fonts.load(fontCSS(settings.font, settings.size)).catch(() => {}).then(
   restyle();
   showHint();
   if (!embedded) backToWriting();   // don't grab the keyboard from the surrounding page
+  readLink();
   requestAnimationFrame(tick);
 });
 })();
