@@ -15,6 +15,15 @@
 
 // ---- Looks -------------------------------------------------------------------
 
+// Manuscript is only in the browser: a quiet page in a book font, for people who came
+// to write. All its presets start from this.
+const QUIET = { from: 'Manuscript', font: 'Garamond', size: 26, glass: 0,
+  curvature: 0.05, scanlineIntensity: 0.10, scanlineWidth: 1.00, glowAmount: 0.10,
+  flickerIntensity: 0.04, rgbMaskIntensity: 0.00, burnInAmount: 0.10, jitterAmount: 0.00,
+  backlightAmount: 0.10, chromaticAberration: 0.00, noiseAmount: 0.12, halation: 0.14,
+  glowingLine: 0.00, horizontalSync: 0.00 };
+const quiet = (name, day, night, help) => ({ ...QUIET, name, day, night, help });
+
 // Same numbers as Sources/Theme.swift, except where they've been retuned since.
 const THEMES = [
   // As it was in the first version: big Courier, moving, and no glass effect over it.
@@ -74,19 +83,24 @@ const THEMES = [
     flickerIntensity: 0.30, rgbMaskIntensity: 0.20, burnInAmount: 0.40, jitterAmount: 0.15,
     backlightAmount: 0.12, chromaticAberration: 0.40, noiseAmount: 0.40, halation: 0.70,
     glowingLine: 0.28, horizontalSync: 0.18 },
-  // Only in the browser: a quiet page in a book font, for people who came to write.
-  { name: 'Manuscript', text: '#EFE2C8', back: '#16110C', font: 'Garamond', size: 26,
-    curvature: 0.05, scanlineIntensity: 0.10, scanlineWidth: 1.00, glowAmount: 0.10,
-    flickerIntensity: 0.04, rgbMaskIntensity: 0.00, burnInAmount: 0.10, jitterAmount: 0.00,
-    backlightAmount: 0.10, chromaticAberration: 0.00, noiseAmount: 0.12, halation: 0.14,
-    glowingLine: 0.00, horizontalSync: 0.00 },
-  // Two looks made from Manuscript, kept as they were saved.
+  // Manuscript's colors, from Break Through: near-neutral text at 7:1 contrast or
+  // better. [page, text, cursor] by day, then by night.
+  quiet('PARCHMENT', ['#f6f1e7', '#2a2319', '#b24f25'], ['#1a1510', '#d7cfbe', '#c8823e'], 'Warm cream paper, or candlelit brown.'),
+  quiet('OCEAN', ['#e7f2fa', '#1b2531', '#a55725'], ['#13212b', '#c7d2df', '#ca904c'], 'Pale blue, or deep blue-gray. Copper cursor.'),
+  quiet('FLORA', ['#eaf3e8', '#1f261d', '#9f5b27'], ['#141f16', '#ccd4c5', '#cc8a50'], 'Soft leaf green, or forest. Earthy orange cursor.'),
+  quiet('INK', ['#f0f0f0', '#181818', '#6c6c6c'], ['#0f0f0f', '#d7d7d7', '#8d8d8d'], 'Plain grays, nothing else.'),
+  quiet('MERIDIAN', ['#ede1cf', '#211511', '#a4462d'], ['#1e1110', '#d9c7b7', '#db744b'], 'Bone and dried blood, or embers. Red cursor.'),
+  quiet('VOID', ['#dadee5', '#151b24', '#285faf'], ['#13141f', '#c8d2de', '#5d95d2'], 'Overcast slate, or indigo. Blue cursor.'),
+  // Two looks made from Manuscript, kept as they were saved. `other` is each one's
+  // opposite, for when the page is flipped between light and dark.
   { name: 'FEZ', from: 'Manuscript', text: '#211511', back: '#ede1cf', cursor: '#a4462d', font: 'Garamond', size: 26, centered: true, motion: true,
+    other: { text: '#d9c7b7', back: '#1e1110', cursor: '#db744b' },
     curvature: 0.10, scanlineIntensity: 0.40, scanlineWidth: 1.00, glowAmount: 0.50,
     flickerIntensity: 0.05, rgbMaskIntensity: 0.00, burnInAmount: 0.08, jitterAmount: 0.10,
     backlightAmount: 0.20, chromaticAberration: 0.00, noiseAmount: 0.25, halation: 0.45,
     glowingLine: 0.00, horizontalSync: 0.00, glass: 0, tape: 0.25, help: 'Bone paper under heavy scanlines, on a soft tape.' },
   { name: 'LIGHTHOUSE', from: 'Manuscript', text: '#ffffff', back: '#0d0c0c', cursor: '#8d8d8d', font: 'Garamond', size: 26, centered: true, motion: true,
+    other: { text: '#0d0c0c', back: '#f6f5f3', cursor: '#6c6c6c' },
     curvature: 0.10, scanlineIntensity: 0.10, scanlineWidth: 1.00, glowAmount: 0.25,
     flickerIntensity: 0.05, rgbMaskIntensity: 0.00, burnInAmount: 0.07, jitterAmount: 0.05,
     backlightAmount: 0.05, chromaticAberration: 0.00, noiseAmount: 0.20, halation: 0.25,
@@ -97,9 +111,10 @@ const FAVORITES = ['FEZ', 'Nostromo', 'LIGHTHOUSE'];
 
 // How much the glass itself shows. 0.5 is the strength it was designed at.
 for (const theme of THEMES) {
-  theme.glass ??= theme.name === 'Manuscript' ? 0 : 0.5;
+  theme.id = theme.name;   // saved looks have ids of their own, so names can match
+  theme.glass ??= 0.5;
   theme.tape ??= 0;
-  theme.font ??= 'Courier';   // every theme has a font: Courier for CRTs, Garamond for Manuscript
+  theme.font ??= 'Courier';
   theme.size ??= 20;
   // A theme can switch Motion on, but not for someone whose computer is set to reduce it.
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) delete theme.motion;
@@ -141,17 +156,6 @@ const FONTS = [
   { name: 'Fanwood', size: 24, css: '"Fanwood", Georgia, serif', book: true, columns: 64 },
 ];
 
-// Manuscript's color schemes, from Break Through: quiet pages with near-neutral
-// text at 7:1 contrast or better. [page, text, cursor] by day, then by night.
-const SCHEMES = [
-  { name: 'PARCHMENT', day: ['#f6f1e7', '#2a2319', '#b24f25'], night: ['#1a1510', '#d7cfbe', '#c8823e'], help: 'Warm cream paper, or candlelit brown at night.' },
-  { name: 'OCEAN', day: ['#e7f2fa', '#1b2531', '#a55725'], night: ['#13212b', '#c7d2df', '#ca904c'], help: 'Pale blue, or blue-gray at night. Copper cursor.' },
-  { name: 'FLORA', day: ['#eaf3e8', '#1f261d', '#9f5b27'], night: ['#141f16', '#ccd4c5', '#cc8a50'], help: 'Soft leaf green, or forest at night. Earthy orange cursor.' },
-  { name: 'INK', day: ['#f0f0f0', '#181818', '#6c6c6c'], night: ['#0f0f0f', '#d7d7d7', '#8d8d8d'], help: 'Plain grays, nothing else.' },
-  { name: 'MERIDIAN', day: ['#ede1cf', '#211511', '#a4462d'], night: ['#1e1110', '#d9c7b7', '#db744b'], help: 'Bone and dried blood, or embers at night. Red cursor.' },
-  { name: 'VOID', day: ['#dadee5', '#151b24', '#285faf'], night: ['#13141f', '#c8d2de', '#5d95d2'], help: 'Overcast slate, or indigo at night. Blue cursor.' },
-];
-
 const INCH = 96;   // what browsers call an inch; close to a real one on most screens
 /** The widest side margin that still leaves a column to write in. */
 const mostMargin = () => Math.max(0, Math.floor((window.innerWidth * (settings.frame ? 0.88 : 1) - Math.max(260, settings.size * 9)) / INCH) / 2);
@@ -171,12 +175,16 @@ const FPS = 24;
 const settings = {
   theme: THEMES[0], font: FONTS[0], size: FONTS[0].size,
   centered: true, typewriter: true, frame: false,
-  motion: false, focus: true, sounds: false, volume: 0.6, readout: true,
+  motion: false, focus: true, volume: 0, readout: true,
   margin: null,   // inches on each side, 0 to leave it to the font, or null for usualMargin
-  scheme: '', night: true,   // Manuscript's colors: '' is its own, or one of SCHEMES by day or night
-  lastOf: {},   // the theme to go back to when switching between CRT and Manuscript
-  tweaks: {},   // theme name → the sliders that have been moved, and colorKey() → the colors
-  plan: { danger: false, goal: 'time', time: 15, words: 500, characters: 2000, countUp: false, grace: 5, paste: false },
+  night: true,   // which side of Manuscript's own presets is showing
+  lastOf: {},   // what was on last: crt and book, and in each the last preset and the last of their own
+  // Presets and saved looks never change. Changing one starts an unsaved look, and there's
+  // room for one of those in each mode. A few things aren't part of the look itself:
+  drafts: {},   // crt and book → the unsaved look
+  sizes: {},    // theme id → a text size picked for it
+  flips: {},    // theme id → true when its page has been flipped between light and dark
+  plan: { danger: false, goal: 'time', time: 15, words: 500, characters: 2000, countUp: false, grace: 5, paste: false, erase: true },
 };
 
 // How much bigger the tube is than the window. With the monitor frame off, the
@@ -642,6 +650,7 @@ let offAt = 0;              // when the tube was switched off by losing a sessio
 let typed = false;          // the words changed by typing, so anything missing was deleted
 let shownScroll = 0;        // where the page was scrolled to in the last picture
 let pulse = 0, lastPulse = 0;   // the red pulse in No Stopping: how far through it is, in beats
+let flow = 0, lastFlow = 0;     // how deep in flow the writer is: the picture warms with it
 let bend = null;            // how curved the picture is right now
 let fresh = [];             // letters just typed, still hot: { at, born }
 let warming = { name: null, from: -9 };   // the menu on screen, and when it began to come up
@@ -655,12 +664,14 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
     the curve eases off while one is open. Not in the Picture menu, where it's one of
     the settings, and never once someone has picked a curve of their own. */
 const properBend = () => {
-  const { theme, tweaks } = settings, made = THEMES.find(t => t.name === theme.from);
-  const picked = Number.isFinite((tweaks[theme.name] || {}).curvature) || (made && made.curvature !== theme.curvature);
+  const { theme } = settings, made = isBook(theme) ? QUIET : THEMES.find(t => t.name === theme.from);
+  const picked = made && made.curvature !== theme.curvature;
   return theme.curvature * (menu.open && menu.name !== 'picture' && !picked ? 0.2 : 1);
 };
 /** Light pages have no dark for the glass to show up against. The same sum as in the shader. */
 const glassShows = () => { const [r, g, b] = rgba(settings.theme.back); return r * 0.299 + g * 0.587 + b * 0.114 < 0.65; };
+/** Flow, eased at both ends. */
+const warmth = () => flow * flow * (3 - 2 * flow);
 const HOT = 0.55, FRESH = 8;   // seconds a new letter takes to settle, and how many at once
 
 const shown = () => started ? ink.value : WELCOME;
@@ -772,6 +783,9 @@ function tick() {
     if (!(byMouse && settings.typewriter) && page.reveal(at)) scrolled();
   }
   if (notice && now > notice.until) notice = null;
+  // Flow comes up over several seconds, so it's felt before it's noticed.
+  flow = clamp(flow + Math.min(0.1, now - lastFlow) / (session && session.flowing(now) ? 6 : -2), 0, 1);
+  lastFlow = now;
   const status = JSON.stringify(statusLine(now));
   if (!offAt && status !== lastStatus) { lastStatus = status; needsDraw = true; }
 
@@ -806,10 +820,10 @@ function tick() {
 
   const t = settings.theme, still = !settings.motion, busy = menu.open || offAt > 0;
   const off = offAt ? clamp((now - offAt) / 1.0, 0, 1) : 0;
-  // No Stopping: a pause makes the picture pulse deep red, faster and deeper as
+  // No Stopping: too long a pause makes the picture pulse deep red, faster and deeper as
   // time runs out. It stays under three beats a second: quicker red flashing can
   // set off seizures.
-  const panic = session ? clamp((session.urgency(now) - 0.15) / 0.85, 0, 1) : 0;
+  const panic = session ? session.urgency(now) : 0;
   pulse = panic ? pulse + Math.min(0.1, now - lastPulse) * (still ? 0.45 + 0.9 * panic : 0.5 + 2.0 * panic * panic) : 0;
   lastPulse = now;
   // Each beat comes up quickly and dies away slowly, like phosphor.
@@ -819,7 +833,8 @@ function tick() {
   tube.frame(filmFrame / FPS, {
     ...t, cursorColor: rgba(t.cursor || t.text),
     textColor: rgba(t.text), backgroundColor: rgba(t.back),
-    glowAmount: t.glowAmount + alarm * 0.7, halation: t.halation + alarm * 2.2,
+    glowAmount: t.glowAmount + alarm * 0.7 + warmth() * 0.12, halation: t.halation + alarm * 2.2 + warmth() * 0.3,
+    backlightAmount: t.backlightAmount + warmth() * 0.1, flow: warmth(),
     flickerIntensity: still ? 0 : t.flickerIntensity,
     jitterAmount: still ? 0 : t.jitterAmount,
     glowingLine: still ? 0 : t.glowingLine,
@@ -877,12 +892,13 @@ function pageWords() {
 
 function statusLine(now) {
   const warning = session ? session.warning(now) : null;
-  const count = session && (settings.readout || hinting || menu.open) ? session.readout(now) : '';
-  if (!hinting && started && !saveFailed) return { warning, notice: notice && notice.text, count };
+  const glow = Math.round(warmth() * 60) / 60, count = session && (settings.readout || hinting || menu.open) ? session.readout(now) : '';
+  if (!hinting && started && !saveFailed) return { warning, notice: notice && notice.text, count, flow: count ? glow : 0 };
   const words = pageWords();
   return {
     warning, notice: notice && notice.text,
     menu: touch ? 'MENU' : `${escWorks() ? 'ESC' : slashKey}: MENU`,
+    flow: settings.readout ? glow : 0,
     count: count || (started ? `${words} ${words === 1 ? 'WORD' : 'WORDS'}` : ''),
     saved: saveFailed ? 'NOT SAVED! USE DOWNLOAD' : atRisk() ? 'NOT SAVED YET' : !started ? 'SAVES IN THIS BROWSER' : unsaved ? '' : 'SAVED',
   };
@@ -896,12 +912,14 @@ function drawStatus(c, now) {
   c.font = fontCSS(settings.font, 100);
   const ratio = c.measureText('ABCDEFGHIJKLMNOPQRSTUVWXYZ').width / 2600, natural = Math.min(22, 10.8 / ratio);
   if (!menu.open) {
-    const parts = s.notice ? [s.menu, s.notice] : [s.menu, s.count, s.saved], line = parts.filter(Boolean).join('   ');
-    if (line) {
-      const size = Math.min(natural, v.width * 0.92 / ratio / line.length), cell = size * ratio;
+    const FLOW = 'IN FLOW', parts = s.notice ? [s.menu, s.notice] : [s.menu, s.count, s.flow && FLOW, s.saved], words = parts.filter(Boolean);
+    if (words.length) {
+      // It fades in, and the rest makes way for it just as slowly.
+      const share = part => part === FLOW ? s.flow : 1, letters = words.reduce((sum, part) => sum + (part.length + 3) * share(part), -3);
+      const size = Math.min(natural, v.width * 0.92 / ratio / letters), cell = size * ratio;
       c.font = fontCSS(settings.font, size);
-      const words = parts.filter(Boolean), wide = part => c.measureText(part).width;
-      const w = words.reduce((sum, part) => sum + wide(part), cell * 3 * (words.length - 1)), h = size * 1.7, x = v.x + (v.width - w) / 2;
+      const wide = part => c.measureText(part).width;
+      const w = words.reduce((sum, part) => sum + (wide(part) + cell * 3) * share(part), -cell * 3), h = size * 1.7, x = v.x + (v.width - w) / 2;
       // Flat position of a spot just above the bottom of the window.
       const y = Math.min(v.y + v.height - h * 0.9, page.height - h);
       c.fillStyle = back; c.fillRect(x - cell * 1.5, y - h / 2, w + cell * 3, h);
@@ -914,8 +932,8 @@ function drawStatus(c, now) {
           c.strokeStyle = text; c.lineWidth = Math.max(1.2, size / 13);
           c.strokeRect(at - cell * 0.7, y - h * 0.42, width + cell * 1.4, h * 0.84);
         }
-        c.fillText(part, at, y);
-        at += width + cell * 3;
+        c.globalAlpha = share(part) ** 2; c.fillText(part, at, y); c.globalAlpha = 1;
+        at += (width + cell * 3) * share(part);
       }
     }
   }
@@ -952,7 +970,7 @@ window.addEventListener('pointerdown', showHint);
 // Everything is kept in this browser's own storage. Nothing is sent anywhere.
 //   bloonky.page    the page being written
 //   bloonky.shelf   every other page
-//   bloonky.look    theme, sliders and other choices
+//   bloonky.look    what's on, any unsaved look and other choices
 //   bloonky.presets looks this person has saved
 //   bloonky.log     past sessions, for the stats: numbers only
 
@@ -993,10 +1011,12 @@ function savePage() {
     saveFailed = true;
   }
 }
+let lookStuck = false;   // an old save couldn't be brought up to date, so leave it alone
 function saveLook() {
-  const { theme, font, size, centered, typewriter, motion, frame, focus, sounds, volume, readout, margin, scheme, night, lastOf, tweaks, plan } = settings;
+  if (lookStuck) return;
+  const { theme, font, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan } = settings;
   try {
-    store(LOOK_KEY, { theme: theme.name, font: font.name, size, centered, typewriter, motion, frame, focus, sounds, volume, readout, margin, scheme, night, lastOf, tweaks, plan, usual });
+    store(LOOK_KEY, { version: 2, theme: theme.id, font: font.name, size, centered, typewriter, motion, frame, focus, volume, readout, margin, night, lastOf, drafts, sizes, flips, plan, usual });
   } catch { /* the look isn't worth interrupting anyone for */ }
 }
 
@@ -1015,38 +1035,52 @@ function showPage(saved) {
 
 const PRESET_KEY = 'bloonky.presets';
 let presets = [];
+const myId = name => `my:${name}`;
 // Themes that have changed name since someone may have saved them.
 const RENAMED = { 'Neil Alien': 'Ishimura' };
-function loadPresets() {
-  const list = stored(PRESET_KEY), { font, size, motion, ...plain } = THEMES[0];   // to fill any gaps
-  presets = (Array.isArray(list) ? list : []).filter(p => p && typeof p.name === 'string' && p.name).map(p => {
-    const book = p.from === 'Manuscript', look = { ...plain, glass: book ? 0 : 0.5, font: book ? 'Garamond' : 'Courier', size: book ? 26 : 20 };
-    for (const key in plain) if (typeof p[key] === typeof look[key]) look[key] = p[key];
-    for (const key of ['text', 'back']) if (!/^#[0-9a-f]{6}$/i.test(look[key])) look[key] = THEMES[0][key];
-    if (FONTS.some(f => f.name === p.font) && p.size >= 12 && p.size <= 48) Object.assign(look, { font: p.font, size: p.size });
-    if (/^#[0-9a-f]{6}$/i.test(p.cursor)) look.cursor = p.cursor;
-    for (const key of ['centered', 'motion']) if (typeof p[key] === 'boolean') look[key] = p[key];
-    if (p.margin === null || Number.isFinite(p.margin)) look.margin = p.margin;
-    return { ...look, from: RENAMED[p.from] || p.from, mine: true };
-  });
+/** Everything that makes up a look, with the gaps filled and anything odd left out. */
+function cleanLook(p) {
+  const { id, name, font, size, motion, ...plain } = THEMES[0], book = p.from === 'Manuscript', color = /^#[0-9a-f]{6}$/i;
+  const look = { ...plain, glass: book ? 0 : 0.5, degrade: 0.5, font: book ? 'Garamond' : 'Courier', size: book ? 26 : 20 };
+  for (const key in look) if (Number.isFinite(p[key]) && typeof look[key] === 'number') look[key] = p[key];
+  for (const [, key, low, high] of SLIDERS) look[key] = clamp(look[key], low, high);
+  for (const key of ['text', 'back']) if (color.test(p[key])) look[key] = p[key];
+  if (color.test(p.cursor)) look.cursor = p.cursor;
+  if (p.other && color.test(p.other.text) && color.test(p.other.back)) look.other = { text: p.other.text, back: p.other.back, cursor: color.test(p.other.cursor) ? p.other.cursor : undefined };
+  const known = FONTS.some(f => f.name === p.font) && p.size >= 12 && p.size <= 48;
+  Object.assign(look, known ? { font: p.font, size: p.size } : { font: book ? 'Garamond' : 'Courier', size: book ? 26 : 20 });
+  for (const key of ['centered', 'motion']) if (typeof p[key] === 'boolean') look[key] = p[key];
+  if (p.margin === null || Number.isFinite(p.margin)) look.margin = p.margin;
+  return { ...look, from: RENAMED[p.from] || p.from || THEMES[0].name, mine: true };
 }
-// Someone's own look wins over a built-in one with the same name.
-const everyTheme = () => [...THEMES.filter(t => !isMine(t.name)), ...presets];
-/** Manuscript, or a look saved from it. Everything else is a CRT. */
-const isBook = theme => theme.name === 'Manuscript' || theme.from === 'Manuscript';
-/** A finished look made from Manuscript, with its own colors rather than a scheme. */
-const standsAlone = theme => isBook(theme) && theme.name !== 'Manuscript';
+const asPreset = p => ({ ...cleanLook(p), name: p.name, id: myId(p.name) });
+function loadPresets() {
+  const list = stored(PRESET_KEY);
+  presets = (Array.isArray(list) ? list : []).filter(p => p && typeof p.name === 'string' && p.name).map(asPreset);
+}
+const everyTheme = () => [...THEMES, ...presets, ...Object.values(settings.drafts)];
+const byId = id => everyTheme().find(t => t.id === id);
+/** A Manuscript look. Everything else is a CRT. */
+const isBook = theme => theme.from === 'Manuscript';
+const kindOf = theme => isBook(theme) ? 'book' : 'crt';
 const isMine = name => presets.some(p => p.name === name);
+/** The presets, and this person's own looks, for the mode that's on. */
+const stock = (kind = kindOf(settings.theme)) => THEMES.filter(t => kindOf(t) === kind);
+const myLooks = () => { const kind = kindOf(settings.theme), draft = settings.drafts[kind]; return [...(draft ? [draft] : []), ...presets.filter(p => kindOf(p) === kind)]; };
 
 // Some themes bring their own centering, margins or motion. These are what to go back to.
 const usual = {};
 function rememberUsual() {
-  const old = settings.theme;
-  for (const key of ['centered', 'margin', 'motion']) if (!(key in old) || old[key] !== settings[key]) usual[key] = settings[key];
+  const { theme: old, lastOf } = settings, kind = kindOf(old);
+  lastOf[kind] = lastOf[kind + (old.mine ? 'Mine' : 'Preset')] = old.id;
+  for (const key of ['centered', 'margin', 'motion']) {
+    if (!(key in old) || old[key] !== settings[key]) usual[key] = settings[key];
+    if (old.draft && (key in old || key === 'motion')) settings.drafts[kind][key] = settings[key];
+  }
 }
-function wear(name) {
+function wear(id) {
   rememberUsual();
-  settings.theme = themed(name);
+  settings.theme = themed(id);
   const theme = settings.theme;
   for (const key of ['centered', 'margin', 'motion']) settings[key] = [theme, usual, settings].find(from => key in from)[key];   // an unset margin is null, and counts
   themeFont();
@@ -1059,89 +1093,86 @@ function themeFont() {
   // The first time a font is used it may still be loading.
   if (!same) document.fonts.load(fontCSS(settings.font, size)).catch(() => {}).then(restyle);
 }
-/** Change the font or size. It's kept with the current theme; the others have their own. */
-function pickFont(font, size) {
-  const { theme, tweaks } = settings, made = everyTheme().find(t => t.name === theme.name) || theme;
-  size ??= font.name === made.font ? made.size : font.size;
-  const { font: a, size: b, ...rest } = tweaks[theme.name] || {};
-  if (font.name !== made.font || size !== made.size) Object.assign(rest, { font: font.name, size });
-  if (Object.keys(rest).length) tweaks[theme.name] = rest; else delete tweaks[theme.name];
-  Object.assign(theme, { font: font.name, size });
+/** Change part of the look. The preset or saved look that's on stays as it is: the
+    first change starts an unsaved one from it, in place of any before. */
+function alter(changes) {
+  const { theme, drafts } = settings, kind = kindOf(theme);
+  if (!theme.draft) {
+    rememberUsual();
+    const { id, name, help, day, night, ...look } = byId(theme.id) || theme, { text, back, cursor, other, size } = theme;
+    drafts[kind] = { ...look, text, back, cursor, other, size, from: theme.from || id, base: id, id: `new:${kind}`, name: 'UNSAVED', mine: true, draft: true };
+  }
+  Object.assign(drafts[kind], changes);
+  settings.theme = themed(drafts[kind].id);
+}
+function tweak(key, value) {
+  if (settings.theme[key] === value) return;
+  alter(key === 'text' || key === 'back' ? { [key]: value, other: undefined } : { [key]: value });
+  if (!sliding) saveLook();
+}
+function pickFont(font) {
+  const { theme, sizes } = settings, from = byId(theme.draft ? theme.base : theme.id);
+  alter({ font: font.name, size: from && from.font === font.name ? sizes[from.id] || from.size : font.size });
+  themeFont();
+}
+/** Text size is kept with each look, but it doesn't make it a different look. */
+function resizeText(size) {
+  const { theme, sizes, drafts } = settings;
+  if (theme.draft) drafts[kindOf(theme)].size = size;
+  else sizes[theme.id] = size;
+  settings.theme = themed(theme.id);
   themeFont();
 }
 /** From CRTs to Manuscript or back, to whichever was on last. */
 function switchType() {
-  const { theme, lastOf } = settings, book = !isBook(theme);
-  lastOf[book ? 'crt' : 'book'] = theme.name;
-  const last = everyTheme().find(t => t.name === lastOf[book ? 'book' : 'crt'] && isBook(t) === book);
-  wear(last ? last.name : book ? 'Manuscript' : THEMES[0].name);
+  const kind = isBook(settings.theme) ? 'crt' : 'book', last = byId(settings.lastOf[kind]);
+  wear((last && kindOf(last) === kind ? last : stock(kind)[0]).id);
   menu.anchor = null;   // a different font needs different room
 }
-const ORIGINAL = { name: 'ORIGINAL', help: 'Cream on dark brown.' };
-/** Everything the Scheme setting steps through: Manuscript's own colors, Break
-    Through's, and any looks saved from Manuscript. */
-const schemes = () => [ORIGINAL, ...SCHEMES, ...everyTheme().filter(standsAlone)];
-const schemeNow = () => {
-  const { theme, scheme } = settings;
-  return schemes().find(s => standsAlone(theme) ? s.from && s.name === theme.name : s.name === (scheme || 'ORIGINAL')) || ORIGINAL;
-};
-function pickScheme(to) {
-  if (to.from) { wear(to.name); return; }
-  settings.scheme = to.day ? to.name : '';
-  if (standsAlone(settings.theme)) { wear('Manuscript'); return; }
-  settings.theme = themed('Manuscript');
-  restyle();
+/** The preset to go back to from one of their own looks. */
+const lastPreset = () => { const { theme, lastOf } = settings, list = stock(); return list.find(t => t.id === lastOf[kindOf(theme) + 'Preset']) || list.find(t => t.id === theme.from) || list[0]; };
+/** From one of their own looks to the presets, or back, to whichever was on last. */
+function crossOver() {
+  const { theme, lastOf } = settings, mine = myLooks();
+  wear((theme.mine ? lastPreset() : mine.find(t => t.id === lastOf[kindOf(theme) + 'Mine']) || mine[0]).id);
 }
 
-/** Keep everything about how the page looks now as a theme. Returns whether it worked. */
+/** Give the unsaved look a name and keep it. Returns whether it worked. */
 function savePreset(name) {
-  const { degrade, mine, from, ...look } = settings.theme, old = look.name;
-  rememberUsual();
-  const made = { ...look, name, from: from || old, font: settings.font.name, size: settings.size, centered: settings.centered, margin: settings.margin, motion: settings.motion };
+  const { theme, drafts, sizes, flips, centered, margin, motion } = settings, kind = kindOf(theme), { draft, base, ...look } = drafts[kind];
+  const made = asPreset({ ...look, name, centered, margin, motion });
   loadPresets();
   const at = presets.findIndex(p => p.name === name), list = [...presets];
   if (at < 0) list.push(made); else list[at] = made;
   try { store(PRESET_KEY, list); } catch { return false; }
   loadPresets();
-  delete settings.tweaks[colorKey(old)]; delete settings.tweaks[old]; delete settings.tweaks[name];   // the changes live in the new one now
-  settings.theme = themed(name);
+  delete drafts[kind]; delete sizes[made.id]; delete flips[made.id];
+  settings.theme = themed(made.id);
   restyle();
   return true;
 }
 function deletePreset() {
-  const { name, from } = settings.theme;
+  const { theme: { id, name }, sizes, flips } = settings;
   loadPresets();
   try { store(PRESET_KEY, presets.filter(p => p.name !== name)); } catch { return; }
-  delete settings.tweaks[name];
-  wear(from);
+  delete sizes[id]; delete flips[id];
+  wear(lastPreset().id);
   loadPresets();
 }
 
-/** Where color changes are kept. Each of Manuscript's schemes has its own. */
-const colorKey = name => name === 'Manuscript' && settings.scheme ? `Manuscript ${settings.scheme} ${settings.night ? 'night' : 'day'}` : name;
-/** A theme with this person's colors and slider changes on top. */
-function themed(name) {
-  const made = everyTheme().find(t => t.name === name) || THEMES[0], theme = { ...made, degrade: made.degrade ?? 0.5 }, tweaks = settings.tweaks[made.name] || {};
-  for (const [, key, low, high] of SLIDERS) if (Number.isFinite(tweaks[key])) theme[key] = clamp(tweaks[key], low, high);
-  if (FONTS.some(f => f.name === tweaks.font)) theme.font = tweaks.font;
-  if (tweaks.size >= 12 && tweaks.size <= 48) theme.size = Number(tweaks.size);
-  const scheme = made.name === 'Manuscript' && SCHEMES.find(s => s.name === settings.scheme), colors = settings.tweaks[colorKey(made.name)] || {};
-  if (scheme) [theme.back, theme.text, theme.cursor] = scheme[settings.night ? 'night' : 'day'];
-  for (const key of ['text', 'back']) if (/^#[0-9a-f]{6}$/i.test(colors[key])) theme[key] = colors[key];
-  return age(theme);
-}
-/** Degrade: 0 is a healthy tube, 0.5 the theme as it was made, 1 is falling apart. */
-function age(theme) {
-  const made = everyTheme().find(t => t.name === theme.name) || theme, d = theme.degrade;
+/** A theme as it should look now: the right side of the page, the size picked for it, and its age. */
+function themed(id) {
+  const made = byId(id) || THEMES[0], theme = { ...made, degrade: made.degrade ?? 0.5 }, { sizes, flips, night } = settings;
+  if (sizes[made.id] >= 12 && sizes[made.id] <= 48) theme.size = Number(sizes[made.id]);
+  if (made.day) {
+    const [shown, hidden] = night ? [made.night, made.day] : [made.day, made.night];
+    [theme.back, theme.text, theme.cursor] = shown;
+    theme.other = { back: hidden[0], text: hidden[1], cursor: hidden[2] };
+  } else if (flips[made.id]) turn(theme);
+  // Degrade: 0 is a healthy tube, 0.5 the theme as it was made, 1 is falling apart.
+  const d = theme.degrade;
   for (const key in WEAR) theme[key] = d <= 0.5 ? made[key] * d * 2 : made[key] + (Math.max(made[key], WEAR[key]) - made[key]) * (d - 0.5) * 2;
   return theme;
-}
-/** Remember one change to the current theme. */
-function tweak(key, value) {
-  const { theme, tweaks } = settings, at = key === 'text' || key === 'back' ? colorKey(theme.name) : theme.name;
-  theme[key] = value;
-  tweaks[at] = { ...tweaks[at], [key]: value };
-  if (!sliding) saveLook();
 }
 
 // ---- Colors ----
@@ -1156,11 +1187,35 @@ const fromHex = hex => {
   const h = high === r ? (g - b) / range + 6 : high === g ? (b - r) / range + 2 : (r - g) / range + 4;
   return [h / 6 % 1, range / (1 - Math.abs(2 * l - 1)), l];
 };
-/** Back to the theme's own colors, keeping its slider changes. */
+/** Back to the colors this unsaved look started from. */
+const firstColors = () => { const { base } = settings.theme; return byId(base) ? themed(base) : null; };
 function resetColors() {
-  const { theme, tweaks } = settings, at = colorKey(theme.name), { text, back, ...rest } = tweaks[at] || {};
-  if (Object.keys(rest).length) tweaks[at] = rest; else delete tweaks[at];
-  settings.theme = themed(theme.name);
+  const { text, back, cursor, other } = firstColors();
+  alter({ text, back, cursor, other });
+  restyle();
+}
+
+const isLight = ({ text, back }) => luminance(back) > luminance(text);
+/** The same colors on the opposite kind of page: dark for light, or light for dark. */
+function mirrored(look) {
+  const light = !isLight(look), shade = (hex, change) => { const [h, s, l] = fromHex(hex); return toHex([h, s, change(l)]); };
+  const back = shade(look.back, l => light ? clamp(1 - l, 0.86, 1) : clamp(1 - l, 0, 0.16));
+  let text = shade(look.text, l => light ? clamp(1 - l, 0, 0.28) : clamp(1 - l, 0.72, 1));
+  for (let i = 0; i < 12 && contrast(text, back) < 4.5; i++) text = shade(text, l => clamp(l + (light ? -0.03 : 0.03), 0, 1));
+  return { text, back, cursor: look.cursor && shade(look.cursor, l => light ? Math.min(l, 0.42) : Math.max(l, 0.55)) };
+}
+/** Swap a look's colors for their opposites. Turning it again brings the first ones back exactly. */
+function turn(look) {
+  const { text, back, cursor } = look;
+  return Object.assign(look, look.other || mirrored(look), { other: { text, back, cursor } });
+}
+/** Flip the page between light and dark. It's a setting, like text size, so the look is still the same look. */
+function flipPage() {
+  const { theme, drafts, flips } = settings;
+  if (theme.draft) turn(drafts.book);
+  else if (theme.day) settings.night = !settings.night;
+  else if (flips[theme.id]) delete flips[theme.id]; else flips[theme.id] = true;
+  settings.theme = themed(theme.id);
   restyle();
 }
 
@@ -1179,42 +1234,112 @@ function clearColors() {
   const { text, back } = settings.theme;
   return contrast(text, back) >= 2 ? { text, back } : { text: luminance(back) > 0.18 ? '#000000' : '#ffffff', back };
 }
-function restore() {
-  const look = stored(LOOK_KEY) || {}, plan = look.plan || {};
-  if (look.tweaks && typeof look.tweaks === 'object') settings.tweaks = look.tweaks;
-  loadPresets();
-  for (const [was, now] of Object.entries(RENAMED)) {
-    if (everyTheme().some(t => t.name === was)) continue;   // someone's own look has the old name
+/** Saves from before version 2, when changes were kept on top of each theme (in
+    `tweaks`) and Manuscript's colors were called schemes. Every theme someone had
+    changed becomes one of their own looks, so the presets are clean and nothing is lost. */
+function bringForward(look) {
+  const object = v => v && typeof v === 'object' ? v : {}, tweaks = { ...object(look.tweaks) }, last = look.lastOf = { ...object(look.lastOf) };
+  const rename = (was, now) => {
     if (look.theme === was) look.theme = now;
-    if (look.lastOf && look.lastOf.crt === was) look.lastOf.crt = now;
-    if (settings.tweaks[was]) { settings.tweaks[now] = { ...settings.tweaks[was], ...settings.tweaks[now] }; delete settings.tweaks[was]; }
-  }
-  if (SCHEMES.some(s => s.name === look.scheme)) settings.scheme = look.scheme;
-  if (typeof look.night === 'boolean') settings.night = look.night;
+    for (const key in last) if (last[key] === was) last[key] = now;
+    if (tweaks[was]) { tweaks[now] = { ...tweaks[was], ...tweaks[now] }; delete tweaks[was]; }
+  };
+  // Before presets and saved looks were kept apart, a saved look hid a preset of the same name.
+  if (!look.split) for (const { name, id } of presets) rename(name, id);
+  for (const [was, now] of Object.entries(RENAMED)) rename(was, now);
+
+  const schemes = THEMES.filter(t => t.day), book = object(tweaks.Manuscript);
+  let scheme = schemes.find(s => s.name === look.scheme), night = look.night !== false;
   // For a day, schemes were saved as if they were hand-picked colors.
-  const book = settings.tweaks.Manuscript, was = book && SCHEMES.flatMap(s => ['day', 'night'].map(time => ({ s, time }))).find(({ s, time }) => s[time][0] === book.back && s[time][1] === book.text);
-  if (was) { settings.scheme = was.s.name; settings.night = was.time === 'night'; delete book.text; delete book.back; }
-  if (look.lastOf && typeof look.lastOf === 'object') settings.lastOf = look.lastOf;
-  settings.theme = themed(look.theme);
-  if (look.usual && typeof look.usual === 'object') {
-    const { centered, margin } = look.usual;
-    if (typeof centered === 'boolean') usual.centered = centered;
-    if (typeof look.usual.motion === 'boolean') usual.motion = look.usual.motion;
-    if (margin === null || Number.isFinite(margin)) usual.margin = margin;
+  for (const s of schemes) for (const side of ['day', 'night']) if (s[side][0] === book.back && s[side][1] === book.text) {
+    scheme = s; night = side === 'night';
+    tweaks.Manuscript = { ...book, text: null, back: null };
   }
+
   // Fonts used to follow people from theme to theme. Keep one that was picked on
   // purpose; a book font on a CRT, or the other way round, had only been carried along.
-  const { theme } = settings, theirs = FONTS.find(f => f.name === look.font);
-  if (theirs && theirs.name !== theme.font && !!theirs.book === isBook(theme)) {
-    Object.assign(theme, { font: theirs.name, size: clamp(Number(look.size) || theirs.size, 12, 48) });
-    settings.tweaks[theme.name] = { ...settings.tweaks[theme.name], font: theme.font, size: theme.size };
+  const on = look.theme === 'Manuscript' ? QUIET : byId(look.theme) || THEMES[0], onId = on.id || 'Manuscript', theirs = FONTS.find(f => f.name === look.font);
+  if (theirs && theirs.name !== (object(tweaks[onId]).font || on.font) && !!theirs.book === isBook(on))
+    tweaks[onId] = { ...tweaks[onId], font: theirs.name, size: clamp(Number(look.size) || theirs.size, 12, 48) };
+
+  const list = [...presets], sizes = {};
+  let changed = false;
+  /** What a set of tweaks really changes. A size alone isn't a different look. */
+  const changes = (from, t) => {
+    const found = {}, font = FONTS.find(f => f.name === t.font), size = t.size >= 12 && t.size <= 48 ? Number(t.size) : null;
+    for (const [, key, low, high] of SLIDERS) if (Number.isFinite(t[key]) && clamp(t[key], low, high) !== (from[key] ?? 0.5)) found[key] = clamp(t[key], low, high);
+    // A color a hair away from the original was a slip of the slider, not a choice.
+    const differs = (a, b) => rgba(a).some((v, i) => Math.abs(v - rgba(b)[i]) * 255 > 8.5);
+    for (const key of ['text', 'back']) if (/^#[0-9a-f]{6}$/i.test(t[key]) && differs(t[key], from[key])) Object.assign(found, { [key]: t[key], other: undefined });
+    if (font && font.name !== from.font) Object.assign(found, { font: font.name, size: size || font.size });
+    const any = Object.keys(found).length > 0;
+    if (any && size) found.size = size;
+    return { found, any, size: size !== from.size ? size : null };
+  };
+  const add = (made, called) => {   // returns the id of the new look
+    for (let n = 1; ; n++) {
+      const name = `MY ${called.toUpperCase()}`.slice(0, n > 1 ? 16 : 18).trim() + (n > 1 ? ` ${n}` : ''), next = asPreset({ ...made, name }), there = list.find(p => p.name === name);
+      if (there && JSON.stringify(there) !== JSON.stringify(next)) continue;
+      if (!there) { list.push(next); changed = true; }
+      return next.id;
+    }
+  };
+  /** Whatever was wearing the old one wears the new one. The preset is still there to go back to. */
+  const move = (was, now, kind) => {
+    if (look.theme === was || last[kind] === was) last[kind + 'Mine'] = now;
+    if (look.theme === was) look.theme = now;
+    if (last[kind] === was) last[kind] = now;
+    last[kind + 'Mine'] ??= now;
+  };
+
+  for (const id in tweaks) {
+    const from = byId(id);
+    if (!from || from.day) continue;
+    const { found, any, size } = changes(from, object(tweaks[id]));
+    if (from.mine) { if (any || size) { list[list.findIndex(p => p.id === id)] = asPreset({ ...from, ...found, size: size || found.size || from.size }); changed = true; } }
+    else if (any) move(id, add({ ...from, from: from.from || id, ...found }, from.name), kindOf(from));
+    else if (size) sizes[id] = size;
   }
-  settings.font = FONTS.find(f => f.name === theme.font); settings.size = theme.size;
-  for (const key of ['centered', 'typewriter', 'motion', 'frame', 'focus', 'sounds', 'readout'])
+  // Manuscript's sliders were shared by all its schemes, and each side of a scheme had colors of its own.
+  const { found: shared, any, size } = changes({ ...QUIET, text: '#EFE2C8', back: '#16110C' }, object(tweaks.Manuscript)), { text, back, other, ...sliders } = shared;
+  if (size && !any) for (const s of schemes) sizes[s.id] = size;
+  for (const s of [undefined, ...schemes]) {
+    const side = time => { const [page, words, cursor] = s[time], own = changes({ back: page, text: words }, object(tweaks[`Manuscript ${s.name} ${time}`])).found; return { back: own.back || page, text: own.text || words, cursor, own: !!(own.back || own.text) }; };
+    const day = s && side('day'), dark = s && side('night'), front = s && ((s === scheme ? night : dark.own) ? dark : day);
+    if (!(s ? day.own || dark.own : text || back) && !(s === scheme && Object.keys(sliders).length)) continue;
+    const now = add({ ...QUIET, ...sliders, ...(s ? { ...front, other: front === day ? dark : day } : { text: text || '#EFE2C8', back: back || '#16110C' }) }, s ? s.name : 'Manuscript');
+    if (s === scheme) move('Manuscript', now, 'book');
+  }
+  rename('Manuscript', (scheme || schemes[0]).id);
+
+  if (changed) try { store(PRESET_KEY, list); } catch { lookStuck = true; }   // no room: try again next time
+  presets = list;
+  Object.assign(look, { sizes, night: scheme ? night : true, volume: look.sounds === true ? look.volume : 0 });
+}
+
+function restore() {
+  const saved = stored(LOOK_KEY), look = saved && typeof saved === 'object' ? saved : {}, plan = look.plan || {};
+  loadPresets();
+  if (!look.version) bringForward(look);
+  for (const kind of ['crt', 'book']) {
+    const draft = look.drafts && look.drafts[kind];
+    if (draft && typeof draft === 'object') settings.drafts[kind] = { ...cleanLook(draft), base: draft.base, id: `new:${kind}`, name: 'UNSAVED', draft: true };
+  }
+  for (const key of ['lastOf', 'sizes', 'flips']) if (look[key] && typeof look[key] === 'object') settings[key] = look[key];
+  if (typeof look.night === 'boolean') settings.night = look.night;
+  settings.theme = themed(look.theme);
+  if (look.usual && typeof look.usual === 'object') {
+    const { centered, margin, motion } = look.usual;
+    if (typeof centered === 'boolean') usual.centered = centered;
+    if (typeof motion === 'boolean') usual.motion = motion;
+    if (margin === null || Number.isFinite(margin)) usual.margin = margin;
+  }
+  settings.font = FONTS.find(f => f.name === settings.theme.font); settings.size = settings.theme.size;
+  for (const key of ['centered', 'typewriter', 'motion', 'frame', 'focus', 'readout'])
     if (typeof look[key] === 'boolean') settings[key] = look[key];
   if (Number.isFinite(look.margin)) settings.margin = clamp(look.margin, 0, 30);
   if (Number.isFinite(look.volume)) settings.volume = clamp(look.volume, 0, 1);
-  for (const key of ['danger', 'countUp', 'paste']) if (typeof plan[key] === 'boolean') settings.plan[key] = plan[key];
+  for (const key of ['danger', 'countUp', 'paste', 'erase']) if (typeof plan[key] === 'boolean') settings.plan[key] = plan[key];
   for (const key of ['time', 'words', 'characters']) if (plan[key] >= 1) settings.plan[key] = Math.min(999999, Math.floor(plan[key]));
   if (['time', 'words', 'characters', 'none'].includes(plan.goal)) settings.plan.goal = plan.goal;
   if (GRACES.includes(plan.grace)) settings.plan.grace = plan.grace;
@@ -1271,7 +1396,7 @@ function turnTo(next, keep = started ? thisPage() : null) {
 function mustStay() {
   savePage();
   if (!unsaved || !ink.value.trim()) return false;
-  announce('THIS PAGE ISN\'T SAVED! DOWNLOAD IT FIRST');
+  announce('PAGE ISN\'T SAVED! DOWNLOAD IT FIRST');
   return true;
 }
 function newPage() { if (mustStay()) return; stopSession(); turnTo({ text: '' }); }
@@ -1292,7 +1417,7 @@ function beginSession() {
   savePage();
   menu.close();
   if (danger) {
-    if (unsaved) { announce('YOUR PAGE ISN\'T SAVED YET, SO THIS CAN\'T START'); return; }
+    if (unsaved) { announce('CAN\'T START. YOUR PAGE ISN\'T SAVED YET'); return; }
     // The page being written is already in storage. It isn't touched again until this is over.
     besideRun = { ...thisPage(), text: started ? ink.value : '' };
     ink.value = '';
@@ -1318,7 +1443,7 @@ function finishSession(how) {
   const word = how === 'done' ? 'DONE!' : danger ? 'SAVED.' : 'STOPPED.';
   if (how === 'done') Sounds.chime();
   const best = tally(pastSessions()).biggest, entry = logSession(how);
-  const result = entry && { word, words: entry.words, time: clockFace(session.elapsed(clock())), stopped: how === 'stopped', speed: speedOf(entry.words, entry.seconds),
+  const result = entry && { word, words: entry.words, time: clockFace(session.elapsed(clock())), flow: session.longestFlow, stopped: how === 'stopped', speed: speedOf(entry.words, entry.seconds),
                             record: best > 0 && entry.words > best };
   session = null;
   if (danger) {
@@ -1402,8 +1527,18 @@ window.addEventListener('keydown', e => {
 // ---- Typing ----
 
 // Sessions are for new words only, unless Allow Paste is on. Copying always works.
+// With Allow Delete off, what's written stays written.
+const noDeleting = () => session && !settings.plan.erase;
+const hasSelection = () => ink.selectionStart !== ink.selectionEnd;
+const letGo = () => select(ink.selectionEnd, ink.selectionEnd);
 ink.addEventListener('beforeinput', e => {
-  if (session && !settings.plan.paste && /^insertFrom(Paste|Drop|Yank)/.test(e.inputType)) { e.preventDefault(); announce('NO PASTING DURING A SESSION', 3); }
+  const kind = e.inputType || '';
+  // Corrections are fine, and so is a keyboard still making up its mind about a word.
+  if (noDeleting() && !composing && kind !== 'insertReplacementText') {
+    if (/^(delete|history)/.test(kind)) { e.preventDefault(); announce('NO DELETING IN A SESSION', 3); return; }
+    if (hasSelection()) { e.preventDefault(); letGo(); return; }   // typing over words would delete them
+  }
+  if (session && !settings.plan.paste && /^insertFrom(Paste|Drop|Yank)/.test(e.inputType)) { e.preventDefault(); announce('NO PASTING IN A SESSION', 3); }
 });
 let composing = false;   // part-way through an accent or a Japanese word, say
 ink.addEventListener('compositionstart', () => { composing = true; });
@@ -1430,6 +1565,7 @@ ink.addEventListener('keydown', e => {
   if (e.isComposing) return;
   byMouse = false;
   const cmd = mac ? e.metaKey : e.ctrlKey;
+  if (noDeleting() && hasSelection() && !e.metaKey && !e.ctrlKey && (e.key.length === 1 || ['Enter', 'Tab', 'Dead', 'Process'].includes(e.key))) letGo();   // so the letter lands after them
   if (e.key === 'Tab' && !e.shiftKey && !cmd && !e.altKey) {
     e.preventDefault();
     document.execCommand('insertText', false, '\t');   // unlike setting .value, this can be undone
@@ -1548,7 +1684,7 @@ for (const end of ['pointerup', 'pointercancel']) screen.addEventListener(end, e
     if (swipe.page) { if (!menu.open && !offAt) pickUp(e); } else if (menu.open) menu.down(...flatPoint(e));
   }
   swipe = null;
-  if (sliding) { saveLook(); if (menu.open && menu.name === 'sound') Sounds.key(); }
+  if (sliding) { saveLook(); if (menu.open && menu.name === 'vibe') Sounds.key(); }
   drag = null; sliding = false;
 });
 
@@ -1585,22 +1721,21 @@ const stats = () => ({ label: 'STATS', help: 'Your streak, totals and records.',
 const many = (n, one) => `${n.toLocaleString()} ${n === 1 ? one : one + 'S'}`;
 let told = {};   // what the end screen's buttons have to say for themselves
 
-let draft = '', untouched = true;   // the name being typed for a saved look
+let newName = '', untouched = true;   // the name being typed for a saved look
 let sureLook = 0;    // as below, for deleting one
 let sureUntil = 0;   // deleting takes two presses
 const UNITS = { time: 'MINUTES', words: 'WORDS', characters: 'CHARACTERS' };
-const GOALS = { time: 'TIME', words: 'WORDS', characters: 'CHARACTERS', none: 'NONE, JUST A CLOCK' };
+const GOALS = { time: 'TIME', words: 'WORDS', characters: 'CHARACTERS', none: 'JUST A CLOCK' };
 
 /** The running session in two parts, such as ['04:53 LEFT', '15 WORDS']. */
 const progress = () => session ? session.readout(clock()).split('  ') : ['', ''];
 
 /** Hidden behind the title: three favorite looks, one press apart. */
 const favorites = {
-  label: 'FAVORITES', help: 'You found it. Left and right for three favorite looks.',
-  value: () => FAVORITES.includes(settings.theme.name) ? settings.theme.name.toUpperCase() : 'BLOONKY',
+  label: 'FAVORITES', help: 'You found it. Three favorite looks, left and right.',
+  value: () => FAVORITES.includes(settings.theme.id) ? settings.theme.name.toUpperCase() : 'BLOONKY',
   nudge: by => {
-    const { theme, lastOf } = settings, at = FAVORITES.indexOf(theme.name);
-    lastOf[isBook(theme) ? 'book' : 'crt'] = theme.name;
+    const at = FAVORITES.indexOf(settings.theme.id);
     wear(FAVORITES[at < 0 ? (by > 0 ? 0 : FAVORITES.length - 1) : (at + by + FAVORITES.length) % FAVORITES.length]);
     menu.anchor = null;   // a different font needs different room
   },
@@ -1608,161 +1743,154 @@ const favorites = {
 
 const menu = new Menu({
   main: () => ({ title: 'BLOONKY', aside: true, crown: favorites, rows: [
-    go('MODE', 'session', 'A timer, a goal, or No Stopping mode.'),
-    go('WRITING', 'writing', 'Your pages, your stats, and a copy to keep.'),
-    go('VIBE', 'vibe', 'How it looks and sounds.'),
+    go('SESSION', 'session', 'A timer, a goal, or No Stopping.'),
+    go('WRITING', 'writing', 'Pages, stats and downloads.'),
+    go('VIBE', 'vibe', 'How it all looks and sounds.'),
     go('LAYOUT', 'layout', 'Text size, margins, focus and typewriter.'),
     ...(document.fullscreenEnabled ? [{ label: 'FULL SCREEN', help: 'Fill the whole display.', value: () => document.fullscreenElement ? 'ON' : 'OFF',
       press: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); } }] : []),
   ] }),
 
   writing: () => ({ title: 'WRITING', back: 'main', rows: [
-    go('PAGES', 'pages', 'Start a new page or go back to an old one.'),
+    go('PAGES', 'pages', 'Start a new page or open an old one.'),
     stats(),
-    { label: 'DOWNLOAD', help: 'Keep this page as a text file.', off: !started || !ink.value, press: () => { download(); menu.close(); } },
-    { label: 'DOWNLOAD EVERYTHING', value: () => many(allPages().length, 'PAGE'), help: 'All your pages in one file. This browser has the only copy.', off: !allPages().length, press: () => { downloadAll(); menu.close(); } },
+    { label: 'DOWNLOAD', help: 'This page as a text file.', off: !started || !ink.value, press: () => { download(); menu.close(); } },
+    { label: 'DOWNLOAD ALL', value: () => many(allPages().length, 'PAGE'), help: 'Every page in one file. This browser has the only copy.', off: !allPages().length, press: () => { downloadAll(); menu.close(); } },
   ] }),
 
-  vibe: () => ({ title: 'VIBE', back: 'main', rows: [
-    go('LOOK', 'look', 'CRT or manuscript, font, colors and picture.'),
-    go('SOUND', 'sound', 'Typing sounds and how loud they are.'),
-  ] }),
+  vibe: () => {
+    const { theme } = settings, mine = myLooks(), book = isBook(theme);
+    return { title: 'VIBE', back: 'main', rows: [
+      { label: 'MODE', value: () => book ? 'MANUSCRIPT' : 'CRT', help: book ? 'A quiet page in a book font.' : 'Old monitors, with all the glow.', nudge: switchType },
+      { label: 'PRESET', value: () => theme.mine ? '-' : theme.name.toUpperCase(), help: theme.mine ? 'Left or right to go back to a preset.' : theme.help || 'Each one is a different monitor.',
+        nudge: by => theme.mine ? crossOver() : wear(cycle(stock().map(t => t.id), theme.id, by)) },
+      { label: 'MY LOOKS', value: () => theme.mine ? theme.name.toUpperCase() : mine.length ? '-' : 'NONE YET',
+        help: theme.draft ? 'A new look. Save it below to keep it.' : told.look && told.look === theme.id ? 'Saved. It\'ll always be here.' : theme.mine ? 'Looks you\'ve made.' : mine.length ? 'Left or right to wear one of yours.' : 'Change anything below to start one.',
+        nudge: by => { if (theme.mine) wear(cycle(mine.map(t => t.id), theme.id, by)); else if (mine.length) crossOver(); } },
+      ...(book ? [{ label: 'PAGE', value: () => isLight(theme) ? 'LIGHT' : 'DARK', help: 'Light or dark, for any look here.', nudge: flipPage }] : []),
+      { label: 'FONT', value: () => settings.font.name.toUpperCase(), help: 'Text size is in Layout.', nudge: by => pickFont(cycle(FONTS, settings.font, by)) },
+      go('COLORS', 'colors', 'Text and background.'),
+      go('PICTURE', 'picture', 'Glow, scanlines, motion and the frame.'),
+      { label: 'SOUND', help: 'Soft key taps and a chime. 0 is off.', level: () => settings.volume,
+        setLevel: v => { settings.volume = v; if (!sliding) { saveLook(); Sounds.key(); } },
+        press: () => { settings.volume = settings.volume ? 0 : 0.6; saveLook(); Sounds.key(); } },
+      ...(theme.draft ? [{ label: 'SAVE LOOK', value: () => told.full ? 'NO ROOM TO SAVE' : '>', opens: true, help: 'Name it and keep it in My Looks.', press: () => {
+        const from = byId(theme.base);
+        let n = 1;
+        while (isMine(`MY LOOK ${n}`)) n++;
+        newName = from && from.mine ? from.name : `MY LOOK ${n}`;
+        untouched = true;
+        menu.show('save');
+      } }] : []),
+      ...(theme.mine && !theme.draft ? [{ label: clock() < sureLook ? 'REALLY DELETE?' : 'DELETE LOOK',
+        help: clock() < sureLook ? 'Press again to delete it for good.' : `Removes ${theme.name} for good. Asks once more first.`,
+        press: () => { if (clock() < sureLook) { sureLook = 0; deletePreset(); } else sureLook = clock() + 5; } }] : []),
+    ] };
+  },
 
   // The only screen there is while a session is running, in either mode.
   current: () => {
     const danger = atRisk(), left = danger && session.warning(clock());
     return { title: left ? `STILL THERE?  ${left}` : 'CURRENT SESSION', aside: !danger, rows: [
-      { label: 'PROGRESS', value: () => progress()[0], help: 'The clock keeps going while you\'re in here.' },
-      { label: session && ['words', 'characters'].includes(session.plan.goal) ? 'TIME' : 'WRITTEN', value: () => progress()[1], help: 'So far, in this session.' },
-      { label: danger ? 'SAVE AND STOP' : 'STOP THE SESSION', press: stopAndReview,
-        help: danger ? `${touch ? 'Close' : escWorks() ? 'Esc' : slashKey} to keep writing. The clock is still running!` : 'Your writing stays right where it is.' },
+      { label: 'PROGRESS', value: () => progress()[0], help: 'The clock is still running.' },
+      { label: session && ['words', 'characters'].includes(session.plan.goal) ? 'TIME' : 'WRITTEN', value: () => progress()[1], help: 'So far this session.' },
+      { label: danger ? 'SAVE AND STOP' : 'STOP SESSION', press: stopAndReview,
+        help: danger ? `${touch ? 'Close' : escWorks() ? 'Esc' : slashKey} to keep writing. The clock is still running!` : 'Your writing stays put.' },
     ] };
   },
 
   session: () => {
     const p = settings.plan, changed = () => saveLook(), goals = p.danger ? ['time', 'words', 'characters'] : Object.keys(GOALS);
     if (!goals.includes(p.goal)) p.goal = 'time';
-    return { title: 'MODE', back: 'main', rows: [
-      { label: 'MODE', value: () => p.danger ? 'NO STOPPING' : 'NO PRESSURE',
-        help: p.danger ? 'Stop typing and lose it all. Starts on a fresh page; your other pages are safe.' : 'Just you and a goal. Works on the page you\'re on.',
+    return { title: 'SESSION', back: 'main', rows: [
+      { label: 'SESSION TYPE', value: () => p.danger ? 'NO STOPPING' : 'NO PRESSURE',
+        help: p.danger ? 'Stop typing and lose it all. Starts on a fresh page.' : 'Just you and a goal, on this page.',
         nudge: () => { p.danger = !p.danger; changed(); } },
       { label: 'GOAL', value: () => GOALS[p.goal], help: 'What you\'re writing toward.', nudge: by => { p.goal = cycle(goals, p.goal, by); changed(); } },
-      ...(p.goal === 'none' ? [] : [{ label: 'HOW MUCH', value: () => `${p[p.goal]} ${p[p.goal] === 1 ? UNITS[p.goal].slice(0, -1) : UNITS[p.goal]}`,
-        help: touch ? 'Tap either side to change it.' : 'Left and right to change it, or type a number.',
+      ...(p.goal === 'none' ? [] : [{ label: 'AMOUNT', value: () => `${p[p.goal]} ${p[p.goal] === 1 ? UNITS[p.goal].slice(0, -1) : UNITS[p.goal]}`,
+        help: touch ? 'Tap either side.' : 'Left and right, or type a number.',
         nudge: by => {
           const steps = STEPS[p.goal], now = p[p.goal];
           p[p.goal] = by > 0 ? steps.find(n => n > now) || now : [...steps].reverse().find(n => n < now) || now;
           changed();
         },
         digits: n => { p[p.goal] = clamp(n, 1, p.goal === 'time' ? 1440 : 999999); changed(); } }]),
-      ...(p.goal === 'time' ? [{ label: 'CLOCK', value: () => p.countUp ? 'COUNTS UP' : 'COUNTS DOWN', help: 'Time spent, or time left.', nudge: () => { p.countUp = !p.countUp; changed(); } }] : []),
-      ...(p.danger ? [{ label: 'PAUSE ALLOWED', value: () => `${p.grace} SECONDS`, help: 'Doubled at first, then tightens over 90 seconds.', nudge: by => { p.grace = cycle(GRACES, p.grace, by); changed(); } }] : []),
-      onOff('SHOW THE COUNT', 'readout', 'Off hides the clock and count until you move the mouse.'),
-      { label: 'ALLOW PASTE', value: () => p.paste ? 'ON' : 'OFF', help: 'Off means every word gets typed. Copying always works.', nudge: () => { p.paste = !p.paste; changed(); } },
-      { label: 'BEGIN', help: 'The clock starts when you do.', press: beginSession },
+      ...(p.goal === 'time' ? [{ label: 'CLOCK', value: () => p.countUp ? 'COUNTS UP' : 'COUNTS DOWN', help: 'Time spent or time left.', nudge: () => { p.countUp = !p.countUp; changed(); } }] : []),
+      ...(p.danger ? [{ label: 'PAUSE LIMIT', value: () => `${p.grace} SECONDS`, help: 'Then it glows red. Five seconds later, it\'s all gone.', nudge: by => { p.grace = cycle(GRACES, p.grace, by); changed(); } }] : []),
+      onOff('WORD COUNT', 'readout', 'Off hides the clock too. Move the mouse to peek.'),
+      { label: 'ALLOW PASTE', value: () => p.paste ? 'ON' : 'OFF', help: 'Off means you type every word. Copying still works.', nudge: () => { p.paste = !p.paste; changed(); } },
+      { label: 'ALLOW DELETE', value: () => p.erase ? 'ON' : 'OFF', help: 'Off means no going back. No deleting, no undo.', nudge: () => { p.erase = !p.erase; changed(); } },
+      { label: 'BEGIN', help: 'The clock starts when you type.', press: beginSession },
     ] };
   },
 
   pages: () => {
     const sure = clock() < sureUntil, others = shelf();
     return { title: 'WRITING > PAGES', back: 'writing', rows: [
-      { label: 'NEW PAGE', help: 'A blank page. This one goes in the list below.', press: () => { newPage(); menu.close(); } },
-      { label: sure ? 'REALLY DELETE IT?' : 'DELETE THIS PAGE', off: !started || !ink.value,
-        help: sure ? 'Press again to delete it for good.' : 'Asks once more before it goes.',
+      { label: 'NEW PAGE', help: 'This one moves to the list below.', press: () => { newPage(); menu.close(); } },
+      { label: sure ? 'REALLY DELETE?' : 'DELETE PAGE', off: !started || !ink.value,
+        help: sure ? 'Press again to delete it for good.' : 'Asks once more first.',
         press: () => { if (sure) { sureUntil = 0; deletePage(); menu.close(); } else sureUntil = clock() + 5; } },
       ...(others.length ? [{ label: 'OTHER PAGES', note: true }] : []),
       ...others.map(p => ({
         label: (p.text.match(/\S.*/) || ['BLANK'])[0].slice(0, 60),
         value: () => `${new Date(p.when || 0).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase()}`,
-        get help() { return `${countWords(p.text)} words. Open it; this page takes its place here.`; },   // counted only when it's asked for
+        get help() { return `${countWords(p.text)} words. Swaps places with this page.`; },   // counted only when it's asked for
         press: () => { openPage(p.id); menu.close(); },
       })),
     ] };
   },
 
-  look: () => ({ title: 'VIBE > LOOK', back: 'vibe', rows: [
-    { label: 'TYPE', value: () => isBook(settings.theme) ? 'MANUSCRIPT' : 'CRT', help: isBook(settings.theme) ? 'A quiet page in a book font.' : 'Old monitors, with all the glow.', nudge: switchType },
-    ...(isBook(settings.theme) ? [
-      { label: 'SCHEME', value: () => schemeNow().name.toUpperCase(), help: schemeNow().mine ? 'One of yours.' : schemeNow().help, nudge: by => pickScheme(cycle(schemes(), schemeNow(), by)) },
-      { label: 'PAGE', value: () => standsAlone(settings.theme) ? 'AS SAVED' : !settings.scheme || settings.night ? 'DARK' : 'LIGHT', help: 'Every scheme comes in light and dark.', off: !schemeNow().day,
-        nudge: () => { settings.night = !settings.night; settings.theme = themed('Manuscript'); restyle(); } },
-    ] : [
-      { label: 'THEME', value: () => settings.theme.name.toUpperCase(), help: isMine(settings.theme.name) ? 'One of yours.' : 'Each one is a different old monitor.',
-        nudge: by => wear(cycle(everyTheme().filter(t => !isBook(t)).map(t => t.name), settings.theme.name, by)) },
-    ]),
-    { label: 'FONT', value: () => settings.font.name.toUpperCase(), help: 'Each look has its own. The menu follows along.', nudge: by => pickFont(cycle(FONTS, settings.font, by)) },
-    go('COLORS', 'colors', 'Adjust the text and the background.'),
-    go('PICTURE', 'picture', 'Fine-tune the glow, scanlines and the rest.'),
-    onOff('MOTION', 'motion', 'Flicker, jitter and the moving scan beam.'),
-    onOff('MONITOR FRAME', 'frame', 'Show the plastic around the glass.', restyle),
-    { label: 'SAVE THIS LOOK', value: () => told.look || '>', opens: true, help: 'Keeps these colors, sliders and layout as your own.', press: () => {
-      let n = 1;
-      while (isMine(`MY LOOK ${n}`)) n++;
-      draft = isMine(settings.theme.name) ? settings.theme.name : `MY LOOK ${n}`;
-      untouched = true;
-      menu.show('save');
-    } },
-    ...(isMine(settings.theme.name) ? [{ label: clock() < sureLook ? 'REALLY DELETE IT?' : 'DELETE THIS LOOK',
-      help: clock() < sureLook ? 'Press again to delete it for good.' : `Removes ${settings.theme.name} from your themes. Asks once more first.`,
-      press: () => { if (clock() < sureLook) { sureLook = 0; deletePreset(); told.look = 'DELETED'; } else sureLook = clock() + 5; } }] : []),
-  ] }),
-
   layout: () => ({ title: 'LAYOUT', back: 'main', rows: [
-    { label: 'TEXT SIZE', value: () => String(settings.size), help: 'How big your writing is in this look.', nudge: by => pickFont(settings.font, clamp(settings.size + by * 2, 12, 48)) },
-    { label: 'SIDE MARGINS', value: () => sideMargin() ? `${sideMargin()} ${sideMargin() === 1 ? 'INCH' : 'INCHES'}` : 'AUTOMATIC',
-      help: mostMargin() < 0.5 ? 'This window is too narrow for margins.' : touch ? 'Space on each side of your writing.' : 'Space on each side. Left and right, or type a number.',
+    { label: 'TEXT SIZE', value: () => String(settings.size), help: 'Each look keeps its own.', nudge: by => resizeText(clamp(settings.size + by * 2, 12, 48)) },
+    { label: 'MARGINS', value: () => sideMargin() ? `${sideMargin()} ${sideMargin() === 1 ? 'INCH' : 'INCHES'}` : 'AUTOMATIC',
+      help: mostMargin() < 0.5 ? 'This window is too narrow.' : touch ? 'Space on each side.' : 'Space on each side. You can type a number.',
       nudge: by => { settings.margin = clamp(sideMargin() + by * 0.5, 0, mostMargin()); restyle(); },
       digits: n => { settings.margin = Math.min(n, mostMargin()); restyle(); } },
-    onOff('CENTER', 'centered', 'Center every line, or line them up on the left.', () => tube.clearBurnIn()),
-    onOff('TYPEWRITER', 'typewriter', 'Keep the line you\'re writing mid-screen.', restyle),
-    onOff('FOCUS', 'focus', 'Dim everything but the paragraph you\'re in.'),
+    onOff('CENTER', 'centered', 'Off lines everything up on the left.', () => tube.clearBurnIn()),
+    onOff('TYPEWRITER', 'typewriter', 'Keeps your line mid-screen.', restyle),
+    onOff('FOCUS', 'focus', 'Dims all but your paragraph.'),
   ] }),
 
   save: () => {
-    const name = draft.trim(), taken = !isMine(name) && THEMES.some(t => t.name.toUpperCase() === name), ready = name && !taken;
-    const help = taken ? 'That\'s a built-in theme. Try another name.' : !name ? 'Give it a name first.' : isMine(name) ? `Replaces your ${name}.` : 'Adds it to your themes.';
+    const name = newName.trim(), taken = !isMine(name) && THEMES.some(t => t.name.toUpperCase() === name), ready = name && !taken;
+    const help = taken ? 'That\'s one of the presets. Try another name.' : !name ? 'Give it a name first.' : isMine(name) ? `Replaces your ${name}.` : 'Adds it to My Looks.';
     const save = () => {
       if (!ready) return;
-      told.look = savePreset(name) ? 'SAVED' : 'NO ROOM TO SAVE';
-      menu.show('look');
+      told.full = !savePreset(name);
+      if (!told.full) { told.look = settings.theme.id; menu.remembered.vibe = 2; }   // on My Looks, where it is now
+      menu.show('vibe');
     };
-    return { title: 'VIBE > LOOK > SAVE THIS LOOK', back: 'look', rows: [
-      { label: 'NAME', value: () => draft + '_', help: touch ? 'Tap to change it.' : ready ? `Type a name, then press Enter. ${help}` : help,
+    return { title: 'VIBE > SAVE LOOK', back: 'vibe', rows: [
+      { label: 'NAME', value: () => newName + '_', help: touch ? 'Tap to change it.' : ready ? `Type a name, then press Enter. ${help}` : help,
         type: letter => {
-          draft = letter === null ? (untouched ? '' : draft.slice(0, -1)) : ((untouched ? '' : draft) + letter.toUpperCase()).trimStart().slice(0, 18);
+          newName = letter === null ? (untouched ? '' : newName.slice(0, -1)) : ((untouched ? '' : newName) + letter.toUpperCase()).trimStart().slice(0, 18);
           untouched = false;
         },
         press: () => {
           if (!touch) { save(); return; }
           let typed = null;   // phones have no keyboard open here, so borrow the browser's own box
-          try { typed = prompt('Name this look', draft); } catch { /* not allowed inside some websites; the suggested name will do */ }
-          if (typed !== null) draft = typed.trim().toUpperCase().slice(0, 18);
+          try { typed = prompt('Name this look', newName); } catch { /* not allowed inside some websites; the suggested name will do */ }
+          if (typed !== null) newName = typed.trim().toUpperCase().slice(0, 18);
         } },
       { label: 'SAVE', help, off: !ready, press: save },
     ] };
   },
 
-  picture: () => {
-    const { theme, tweaks } = settings;
-    return { title: 'VIBE > LOOK > PICTURE', back: 'look', rows: [
-      ...SLIDERS.map(([label, key, low, high, help]) => ({
-        label, help, off: key === 'glass' && !glassShows(), level: () => (theme[key] - low) / (high - low),
-        setLevel: v => {
-          tweak(key, Number((low + v * (high - low)).toFixed(3)));
-          if (key === 'curvature') resize();
-          if (key === 'degrade') age(theme);
-        },
-      })),
-      { label: 'RESET THIS THEME', value: () => theme.name.toUpperCase(), help: 'Its colors, sliders and font go back to how they started.', off: !tweaks[theme.name] && !tweaks[colorKey(theme.name)],
-        press: () => { delete tweaks[theme.name]; delete tweaks[colorKey(theme.name)]; settings.theme = themed(theme.name); themeFont(); } },
-      { label: 'DEGAUSS', help: 'Give the tube a good thump.', press: () => { menu.close(); degaussAt = clock(); Sounds.degauss(); } },
-    ] };
-  },
+  picture: () => ({ title: 'VIBE > PICTURE', back: 'vibe', rows: [
+    ...SLIDERS.map(([label, key, low, high, help]) => ({
+      label, help, off: key === 'glass' && !glassShows(), level: () => (settings.theme[key] - low) / (high - low),
+      setLevel: v => { tweak(key, Number((low + v * (high - low)).toFixed(3))); if (key === 'curvature') resize(); },
+    })),
+    onOff('MOTION', 'motion', 'Flicker, jitter and the scan beam.'),
+    onOff('MONITOR FRAME', 'frame', 'The plastic around the glass.', restyle),
+    { label: 'DEGAUSS', help: 'Give the tube a good thump.', press: () => { menu.close(); degaussAt = clock(); Sounds.degauss(); } },
+  ] }),
 
   colors: () => {
-    const { theme, tweaks } = settings, mine = tweaks[colorKey(theme.name)] || {}, faint = contrast(theme.text, theme.back) < 3;
+    const { theme } = settings, first = theme.draft && firstColors(), faint = contrast(theme.text, theme.back) < 3;
     const bar = (name, key, i, help) => ({
-      label: name, help: faint ? 'These two are close together, so it may be hard to read.' : help,
+      label: name, help: faint ? 'Text and page are close. It may be hard to read.' : help,
       level: () => mixOf(key)[i],
       setLevel: v => {
         const hsl = [...mixOf(key)];
@@ -1777,37 +1905,32 @@ const menu = new Menu({
       bar(`${what} RICHNESS`, key, 1, 'Gray at one end, vivid at the other.'),
       bar(`${what} BRIGHTNESS`, key, 2, 'Black at one end, white at the other.'),
     ];
-    return { title: 'VIBE > LOOK > COLORS', back: 'look', rows: [
+    return { title: 'VIBE > COLORS', back: 'vibe', rows: [
       ...three('TEXT', 'text', 'your writing'), ...three('PAGE', 'back', 'the background'),
-      { label: 'RESET COLORS', value: () => (isBook(theme) ? schemeNow() : theme).name.toUpperCase(), help: isBook(theme) ? 'Back to this scheme\'s own colors.' : 'Back to this theme\'s own colors.', off: !mine.text && !mine.back, press: resetColors },
+      { label: 'RESET COLORS', value: () => first ? first.name.toUpperCase() : '', help: 'Back to the colors you started from.', off: !first || (first.text === theme.text && first.back === theme.back), press: resetColors },
     ] };
   },
-
-  sound: () => ({ title: 'VIBE > SOUND', back: 'vibe', rows: [
-    onOff('SOUNDS', 'sounds', 'Soft key taps, and a chime at your goal.', () => Sounds.key()),
-    { label: 'VOLUME', help: 'How loud everything is.', off: !settings.sounds, level: () => settings.volume,
-      setLevel: v => { settings.volume = v; if (!sliding) { saveLook(); Sounds.key(); } } },
-  ] }),
 
   done: () => {
     const r = review, t = tally(pastSessions());
     r.seen = true;
     const rows = [
       ...(saveFailed ? [{ label: 'NOT SAVED! DOWNLOAD IT NOW', help: 'This browser\'s storage is full or switched off.' }] : []),
-      { label: 'WRITTEN', value: () => many(r.words, 'WORD'), help: r.record ? 'Your biggest session yet!' : 'New words in this session.' },
-      { label: 'TIME', value: () => r.time, help: 'From your first key to the end.' },
+      { label: 'WRITTEN', value: () => many(r.words, 'WORD'), help: r.record ? 'Your biggest session yet!' : 'New words this session.' },
+      { label: 'TIME', value: () => r.time, help: 'First key to last.' },
       ...(r.speed ? [{ label: 'SPEED', value: () => `${r.speed} A MINUTE`, help: 'Average words a minute, pauses and all.' }] : []),
-      { label: 'TODAY', value: () => many(t.today, 'WORD'), help: 'Every session today, added up.' },
-      ...(t.streak ? [{ label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row with a goal reached.' }] : []),
+      ...(r.flow ? [{ label: 'IN FLOW', value: () => clockFace(r.flow), help: 'Your longest stretch without a real pause.' }] : []),
+      { label: 'TODAY', value: () => many(t.today, 'WORD'), help: 'All of today\'s sessions.' },
+      ...(t.streak ? [{ label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row you hit a goal.' }] : []),
       SPACE, SPACE,
-      { label: 'COPY', value: () => told.copy || '', help: 'Puts the whole page on your clipboard.', off: !ink.value,
+      { label: 'COPY', value: () => told.copy || '', help: 'The whole page, to your clipboard.', off: !ink.value,
         press: () => copyPage().then(ok => { told.copy = ok ? 'COPIED' : 'COULDN\'T COPY'; say(told.copy); needsDraw = true; }) },
-      { label: 'DOWNLOAD', value: () => told.download || '', help: 'Keeps the whole page as a text file.', off: !ink.value,
+      { label: 'DOWNLOAD', value: () => told.download || '', help: 'The whole page as a text file.', off: !ink.value,
         press: () => { download(); told.download = 'CHECK DOWNLOADS'; } },
-      { label: 'RESTART', help: settings.plan.danger ? 'The same session on a fresh page. This one stays in Pages.' : 'The same session again. Your writing stays right here.', press: beginSession },
+      { label: 'RESTART', help: settings.plan.danger ? 'Same session, fresh page. This one stays in Pages.' : 'Same session again. Your writing stays.', press: beginSession },
       stats(),
       SPACE,
-      { label: 'MAIN MENU', help: saveFailed ? 'Download your writing first!' : touch ? 'Your writing is saved.' : 'Your writing is saved. To carry on with it, just type.', press: () => menu.show('main') },
+      { label: 'MAIN MENU', help: saveFailed ? 'Download your writing first!' : touch ? 'Your writing is saved.' : 'Your writing is saved. Just type to carry on.', press: () => menu.show('main') },
     ];
     const first = saveFailed ? 'DOWNLOAD' : 'MAIN MENU';
     return { title: r.record ? `${r.word} A NEW RECORD` : r.word, aside: false, back: r.stopped ? 'main' : undefined, start: rows.findIndex(row => row.label === first), rows };
@@ -1815,25 +1938,25 @@ const menu = new Menu({
 
   stats: () => {
     const t = tally(pastSessions()), hour = h => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' }).replace(/\s/g, ' ').toUpperCase();   // some browsers use a space these fonts don't have
-    return { title: statsFrom === 'writing' ? 'WRITING > STATS' : 'STATS', back: statsFrom, rows: !t.sessions ? [{ label: 'NOTHING HERE YET', help: 'Finish a writing session and it\'ll show up.' }] : [
-      { label: 'ALL TIME', value: () => many(t.words, 'WORD'), help: 'Written in sessions, even the ones you lost.' },
+    return { title: statsFrom === 'writing' ? 'WRITING > STATS' : 'STATS', back: statsFrom, rows: !t.sessions ? [{ label: 'NOTHING YET', help: 'Finish a session and it\'ll show up.' }] : [
+      { label: 'ALL TIME', value: () => many(t.words, 'WORD'), help: 'From every session, even lost ones.' },
       { label: 'TODAY', value: () => many(t.today, 'WORD'), help: 'Since midnight.' },
       { label: 'THIS WEEK', value: () => many(t.week, 'WORD'), help: 'Since Sunday.' },
-      { label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row with a goal reached.' },
-      { label: 'SHOWED UP', value: () => many(t.sessions, 'TIME'), help: 'Every session counts, even the ones you lost.' },
+      { label: 'STREAK', value: () => many(t.streak, 'DAY'), help: 'Days in a row you hit a goal.' },
+      { label: 'SHOWED UP', value: () => many(t.sessions, 'TIME'), help: 'Every session counts, even lost ones.' },
       { label: 'BIGGEST', value: () => many(t.biggest, 'WORD'), help: 'Your biggest session.' },
       { label: 'LONGEST', value: () => clockFace(t.longest), help: 'Your longest session.' },
       ...(t.speed ? [{ label: 'USUAL SPEED', value: () => `${t.speed} A MINUTE`, help: 'Average words a minute, pauses and all.' }] : []),
-      ...(t.hour !== null ? [{ label: 'BEST HOUR', value: () => hour(t.hour), help: 'When most of your words get written.' }] : []),
+      ...(t.hour !== null ? [{ label: 'BEST HOUR', value: () => hour(t.hour), help: 'When you write the most.' }] : []),
     ] };
   },
 
   lost: () => ({ title: 'SIGNAL LOST', aside: false, rows: [
     { label: `${lost} GONE FOREVER`, note: true },
     { label: 'TRY AGAIN', help: 'Same session, fresh page.', press: beginSession },
-    { label: 'CHANGE THE SESSION', help: 'Try a gentler goal or a longer pause.', press: () => menu.show('session') },
+    { label: 'CHANGE SESSION', help: 'Try a gentler goal or a longer pause.', press: () => menu.show('session') },
     stats(),
-    { label: 'BACK TO MY PAGE', help: 'Your other writing is just as you left it.', press: () => menu.close() },
+    { label: 'BACK TO MY PAGE', help: 'Just as you left it.', press: () => menu.close() },
   ] }),
 }, {
   keep: ['main', 'writing', 'vibe'],
@@ -1861,7 +1984,7 @@ window.addEventListener('keydown', e => {
   } else if (menu.open && menu.key(e)) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 
-Sounds.setup(() => settings.sounds, () => settings.volume);
+Sounds.setup(() => settings.volume > 0, () => settings.volume);
 
 // ---- Life cycle ----
 

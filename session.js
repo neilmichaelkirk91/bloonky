@@ -3,8 +3,12 @@
 // Only rules and arithmetic live here. It never touches the page, the screen or
 // storage, and it is told the time (in seconds) rather than looking it up.
 
-const WARMUP = 90;          // No Stopping eases in: the pause allowed starts doubled
-const LAST_CHANCE = 3;      // seconds of "Still there?" before the page is lost
+// No Stopping eases people in: the pause allowed starts doubled and comes down to
+// what they picked. The menus don't mention it. It's meant to be felt, not read.
+const WARMUP = 90;          // seconds
+const LAST_CHANCE = 5;      // seconds of red and "Still there?" before the page is lost
+const FLOW_AFTER = 120;     // seconds without a real pause before it counts as flow
+const FLOW_PAUSE = 5;       // and how long a pause has to be to break it
 const FINISH_PAUSE = 1.2;   // finish between words, or after a pause, never mid-word
 const ASLEEP = 10;          // a gap this long means the computer slept, not the writer
 
@@ -25,6 +29,7 @@ class Session {
     this.words = this.characters = 0;
     this.started = null;      // the clock waits for the first real keystroke
     this.lastTyped = this.lastTick = this.lastInput = 0;
+    this.flowFrom = this.longestFlow = 0;   // when this run without a pause began, and the best one
     this.state = 'waiting';   // → running → done | lost
   }
 
@@ -33,7 +38,9 @@ class Session {
     this.text = text;
     this.words = Math.max(0, countWords(text) - this.before.words);
     this.characters = Math.max(0, countCharacters(text) - this.before.characters);
+    if (this.state === 'waiting' || this.paused(now)) this.flowFrom = now;
     this.lastInput = now;
+    if (this.flowing(now)) this.longestFlow = Math.max(this.longestFlow, now - this.flowFrom);
     if (!real) return;
     if (this.state === 'waiting') { this.state = 'running'; this.started = this.lastTick = now; }
     this.lastTyped = now;
@@ -45,7 +52,7 @@ class Session {
   tick(now) {
     if (this.state !== 'running') return this.state;
     const gap = now - this.lastTick;
-    if (this.plan.danger && gap > ASLEEP) { this.started += gap; this.lastTyped += gap; this.lastInput += gap; }
+    if (this.plan.danger && gap > ASLEEP) { this.started += gap; this.lastTyped += gap; this.lastInput += gap; this.flowFrom += gap; }
     this.lastTick = now;
     if (this.met(now) && (!/\S$/.test(this.text) || now - this.lastInput >= FINISH_PAUSE)) return this.end('done', now);
     if (this.plan.danger && now - this.lastTyped >= this.grace(now) + LAST_CHANCE) return this.end('lost', now);
@@ -60,16 +67,20 @@ class Session {
     return (goal === 'time' ? this.elapsed(now) / 60 : this[goal]) >= amount;
   }
 
+  /** The pause allowed right now, in seconds. */
   grace(now) { return this.plan.grace * (2 - Math.min(this.elapsed(now) / WARMUP, 1)); }
+  /** Long enough away from the keys to break the flow. Red showing always does. */
+  paused(now) { return now - this.lastInput > (this.plan.danger ? Math.min(FLOW_PAUSE, this.grace(now)) : FLOW_PAUSE); }
+  flowing(now) { return this.state === 'running' && !this.paused(now) && now - this.flowFrom >= FLOW_AFTER; }
   /** 0 while typing, 1 once the pause allowed has run out. */
   danger(now) {
     if (!this.plan.danger || this.state !== 'running') return 0;
     return Math.min(1, Math.max(0, (now - this.lastTyped) / this.grace(now)));
   }
-  /** 0 while typing, 1 at the moment the page is lost. */
+  /** 0 until the pause allowed has run out, then up to 1 at the moment the page is lost. */
   urgency(now) {
     if (!this.plan.danger || this.state !== 'running') return 0;
-    return Math.min(1, Math.max(0, (now - this.lastTyped) / (this.grace(now) + LAST_CHANCE)));
+    return Math.min(1, Math.max(0, (now - this.lastTyped - this.grace(now)) / LAST_CHANCE));
   }
   /** Seconds left in "Still there?", or null when it isn't showing. */
   warning(now) {

@@ -64,6 +64,7 @@ uniform float u_freshHeight;
 uniform float u_tape;
 uniform float u_tapeTime;
 uniform vec2 u_writing;
+uniform float u_flow;
 
 float sq(float x) { return x * x; }
 
@@ -279,17 +280,15 @@ vec4 shade() {
         cuv.x += syncWave * u_horizontalSync * 0.0055;
     }
 
-    float wear = 0.0, torn = 0.0, tapeLine = 0.0, tapeTick = 0.0;
+    float wear = 0.0, tapeLine = 0.0, tapeTick = 0.0;
     if (u_tape > 0.0) {
-        float down = u_bezel > 0.5 ? cuv.y : uv.y, across = u_pixelScale / u_resolution.x;   // one point, sideways
+        float across = u_pixelScale / u_resolution.x;   // one point, sideways
         wear = wearAt(cuv);
         tapeLine = floor(cuv.y * u_resolution.y / u_pixelScale / 2.0);
         tapeTick = floor(u_tapeTime * 12.0);
-        torn = smoothstep(0.972, 0.986, down) * sqrt(u_tape);
         float rough = hash11(tapeLine * 0.371 + tapeTick * 0.713) - 0.5;
         float lean = softNoise(vec2(cuv.y * 26.0, u_tapeTime * 0.8)) - 0.5;
-        float push = (rough * 1.5 + lean * 4.0) * wear
-                   + torn * (18.0 + 60.0 * max(down - 0.972, 0.0) / 0.028 + 26.0 * rough);
+        float push = (rough * 1.5 + lean * 4.0) * wear;
         cuv.x += push * across;
         cuvStable.x += push * across;
     }
@@ -457,7 +456,6 @@ vec4 shade() {
         vec3 snow = mix(u_textColor.rgb, vec3(1.0), 0.45) * mix(1.0, -0.6, light);
         float grit = hash21(vec2(floor(here.x / 5.0), tapeLine) + tapeTick * 0.37);
         color += snow * (grit - 0.5) * 0.07 * wear;
-        color += snow * smoothstep(0.62, 1.0, grit) * torn * 0.42;
         // Dropouts: a fleck of missing tape, bright at one end and trailing off.
         vec2 fleck = vec2(floor(here.x / 90.0), floor(here.y / 3.0));
         if (u_tapeTime > 0.0 && hash21(fleck + tapeTick * 1.31) > 1.0 - 0.0004 * sq(u_tape))
@@ -656,6 +654,7 @@ vec4 shade() {
         color += mix(u_textColor.rgb, vec3(1.0), 0.35) * dust(window) * glass * clearOf * (min(shining, 0.60) * 1.1 + sheen * 0.22);
         color += (hash21(gl_FragCoord.xy) - 0.5) / 255.0;   // keeps these faint slopes from showing steps
     }
+    color *= mix(vec3(1.0), mix(vec3(1.20, 1.06, 0.86), vec3(1.02, 0.985, 0.92), light), u_flow);
     if (u_alarm > 0.0) {
         float lum = max(color.r, max(color.g, color.b));
         vec3 red = lum * mix(vec3(0.95, 0.08, 0.05), vec3(0.62, 0.03, 0.03), light);
